@@ -67,6 +67,7 @@ def test_firebase_google_allowlist_blocks_signed_out_and_non_allowed_accounts(
 ) -> None:
     # Configure allow-list strictly via environment/config (never hardcoded in app code).
     monkeypatch.setenv("ALLOWED_EMAILS", "pm@household.example, partner@household.example")
+    monkeypatch.setenv("SESSION_SECRET", "test-session-secret-0123456789abcdef")
     monkeypatch.setenv("FIREBASE_WEB_API_KEY", "AIzaFakePublicWebKey")
     monkeypatch.setenv("FIREBASE_AUTH_DOMAIN", "skein-demo.firebaseapp.com")
     monkeypatch.setenv("FIREBASE_PROJECT_ID", "skein-demo")
@@ -155,7 +156,7 @@ def test_firebase_google_allowlist_blocks_signed_out_and_non_allowed_accounts(
             assert st_c_rej == 403
         assert spy.calls == 0
 
-        # 5. Both allow-listed household accounts succeed (200) and share history cleanly.
+        # 5. Both allow-listed household accounts succeed (200) and keep separate private histories.
         st_pm, body_pm = _request(
             port,
             "POST",
@@ -170,6 +171,16 @@ def test_firebase_google_allowlist_blocks_signed_out_and_non_allowed_accounts(
         assert body_pm["reply"] == "Hello from your household PA!"
         assert spy.calls == 1
 
+        st_pm_h, hist_pm = _request(
+            port,
+            "GET",
+            "/api/history",
+            headers={"Authorization": "Bearer tok_pm"},
+        )
+        assert st_pm_h == 200
+        assert len(hist_pm["messages"]) == 2
+        assert hist_pm["messages"][0]["text"] == "Hello from PM"
+
         st_partner, hist_partner = _request(
             port,
             "GET",
@@ -177,7 +188,30 @@ def test_firebase_google_allowlist_blocks_signed_out_and_non_allowed_accounts(
             headers={"Authorization": "Bearer tok_partner"},
         )
         assert st_partner == 200
-        assert len(hist_partner["messages"]) == 2
+        assert hist_partner["messages"] == []
+
+        st_partner_chat, _ = _request(
+            port,
+            "POST",
+            "/api/chat",
+            headers={
+                "Authorization": "Bearer tok_partner",
+                "Content-Type": "application/json",
+            },
+            body=b'{"message": "Hello from Partner"}',
+        )
+        assert st_partner_chat == 200
+
+        st_partner_h2, hist_partner2 = _request(
+            port,
+            "GET",
+            "/api/history",
+            headers={"Authorization": "Bearer tok_partner"},
+        )
+        assert st_partner_h2 == 200
+        assert len(hist_partner2["messages"]) == 2
+        assert hist_partner2["messages"][0]["text"] == "Hello from Partner"
+        assert "Hello from PM" not in json.dumps(hist_partner2)
     finally:
         server.shutdown()
         server.server_close()
@@ -201,7 +235,8 @@ def test_public_bind_refuses_startup_without_allowlist_and_accepts_with_allowlis
             narrator_seat=_SpyNarrator(),
         )
 
-    # With a configured allow-list + ALLOWED_HOSTS, public bind succeeds and enforces auth.
+    # With a configured allow-list + ALLOWED_HOSTS + SESSION_SECRET, public bind succeeds and enforces auth.
+    monkeypatch.setenv("SESSION_SECRET", "test-pub-bind-secret-0123456789")
     guard = FirebaseAuthGuard(
         allowed_emails=["owner@household.example"],
         web_config=FirebaseWebConfig(api_key="k", auth_domain="d", project_id="p", app_id="a"),
@@ -243,8 +278,12 @@ def test_public_bind_refuses_startup_without_allowlist_and_accepts_with_allowlis
         thread.join(timeout=2)
 
 
-def test_p5_protections_remain_active_alongside_valid_google_login(tmp_path: Path) -> None:
+def test_p5_protections_remain_active_alongside_valid_google_login(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Even with a valid allow-listed Google token, non-JSON and foreign Host are still blocked."""
+    monkeypatch.setenv("SESSION_SECRET", "test-p5-auth-secret-0123456789")
     guard = FirebaseAuthGuard(
         allowed_emails=["pm@household.example", "partner@household.example"],
         web_config=FirebaseWebConfig(api_key="k", auth_domain="d", project_id="p", app_id="a"),

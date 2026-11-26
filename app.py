@@ -3,9 +3,9 @@
 Run locally with:
     py app.py
 
-Opens at http://localhost:8000 and shares the exact same `SkeinEngine`,
+Opens at http://localhost:8000 and runs `SkeinEngine`,
 `cartridges/pa_v1/blueprint.xml`, `adapters/openai_seat.py`, and
-`pa_chat.sqlite3` database as `py chat.py`.
+the `pa_chat.sqlite3` ledger database (`py chat.py` defaults to `pa_dev.sqlite3`).
 
 Security controls (Promise P5):
 - Enforces allowed `Host` headers (loopback by default + `ALLOWED_HOSTS` config).
@@ -17,7 +17,7 @@ Security controls (Promise P5):
 from __future__ import annotations
 
 import argparse
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -33,9 +33,20 @@ REPO_ROOT = Path(__file__).resolve().parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from adapters.auth_base import (
+    DEFAULT_AUTH_PROVIDER,
+    AuthProvider,
+    InternetIdentityProvider,
+    TokenCache,
+    derive_identity_session_id,
+)
 from adapters.env import load_dotenv
 from adapters.firebase_auth import (
     FirebaseAuthGuard,
+    FirebaseAuthProvider,
+    FirebaseWebConfig,
+    load_firebase_web_config,
+    parse_allowed_emails,
     parse_allowed_hosts,
 )
 from adapters.openai_seat import DEFAULT_MODEL, OpenAINarratorSeat
@@ -120,10 +131,15 @@ def create_server(
     command_registry: CommandRegistry | None = None,
     tool_registry: ToolRegistry | None = None,
     auth_guard: FirebaseAuthGuard | None = None,
+    auth_provider: AuthProvider | None = None,
+    auth_provider_name: str | None = None,
+    allowed_emails: Iterable[str] | Callable[[], Iterable[str]] | None = None,
     allowed_hosts: Iterable[str] | None = None,
     require_auth: bool = False,
+    session_secret: str | None = None,
+    token_cache: TokenCache | None = None,
 ) -> ThreadingHTTPServer:
-    """Create a thread-safe HTTP server wired to SkeinEngine, SQLite, and optional Firebase Auth."""
+    """Create a thread-safe HTTP server wired to SkeinEngine, SQLite, and pluggable auth."""
     bind_host = host.strip().lower()
     is_loopback = bind_host in _LOOPBACK_HOSTS
 
@@ -133,15 +149,64 @@ def create_server(
         else parse_allowed_hosts(os.environ.get("ALLOWED_HOSTS"))
     )
 
-    guard = auth_guard if auth_guard is not None else FirebaseAuthGuard.from_env()
-    if (require_auth or not is_loopback or bool(configured_hosts)) and (
-        guard is None or not guard.allowed_emails
-    ):
+    provider_name = (
+        auth_provider_name
+        if auth_provider_name is not None
+        else os.environ.get("AUTH_PROVIDER", "")
+    ).strip().lower() or DEFAULT_AUTH_PROVIDER
+
+    if auth_provider is None and auth_guard is None:
+        if provider_name == "internet_identity":
+            InternetIdentityProvider()
+        elif provider_name != "firebase":
+            raise ValueError(
+                f"Unsupported AUTH_PROVIDER={provider_name!r}; "
+                "expected 'firebase' or 'internet_identity'."
+            )
+
+    def _current_allowed_emails() -> frozenset[str]:
+        if allowed_emails is not None:
+            raw = allowed_emails() if callable(allowed_emails) else allowed_emails
+            return parse_allowed_emails(raw)
+        if auth_guard is not None:
+            return parse_allowed_emails(auth_guard.allowed_emails)
+        return parse_allowed_emails(os.environ.get("ALLOWED_EMAILS"))
+
+    initial_allowed = _current_allowed_emails()
+    auth_enabled = bool(initial_allowed) or auth_provider is not None or auth_guard is not None
+    if (require_auth or not is_loopback or bool(configured_hosts)) and not initial_allowed:
         raise ValueError(
-            "Refusing to start without Firebase auth allow-list when --require-auth, "
+            "Refusing to start without auth allow-list when --require-auth, "
             "a non-loopback bind host, or ALLOWED_HOSTS is configured "
             "(configure ALLOWED_EMAILS in .env or environment)."
         )
+
+    active_provider: AuthProvider | None = None
+    firebase_web_config: FirebaseWebConfig = load_firebase_web_config()
+    if auth_enabled:
+        if auth_provider is not None:
+            active_provider = auth_provider
+            maybe_cfg = getattr(auth_provider, "web_config", None)
+            if isinstance(maybe_cfg, FirebaseWebConfig):
+                firebase_web_config = maybe_cfg
+        elif auth_guard is not None:
+            active_provider = auth_guard.provider
+            firebase_web_config = auth_guard.web_config
+        else:
+            active_provider = FirebaseAuthProvider(web_config=firebase_web_config)
+
+    resolved_session_secret = (
+        session_secret
+        if session_secret is not None
+        else os.environ.get("SESSION_SECRET", "")
+    ).strip()
+    if active_provider is not None and not resolved_session_secret:
+        raise ValueError(
+            "Refusing to start with authentication enabled without SESSION_SECRET "
+            "(configure SESSION_SECRET in .env or environment)."
+        )
+
+    cache = token_cache if token_cache is not None else TokenCache()
 
     permitted_hosts = _LOOPBACK_HOSTS | configured_hosts
     if bind_host and bind_host != "0.0.0.0":
@@ -149,18 +214,37 @@ def create_server(
 
     cartridge = load_cartridge(cartridge_path)
 
-    # Promise P14: verify cartridge & kernel versions against the configured session
-    # before serving requests.
+    # Promise P14: verify cartridge & kernel versions against the default session
+    # at startup, and also lazily on first use of each per-user session (once per
+    # session per process, guarded by session_init_lock).
+    initialized_sessions: set[str] = set()
+    session_init_lock = threading.Lock()
+
     startup_ledger = SQLiteLedger(db_path)
     try:
         startup_engine = SkeinEngine(cartridge, startup_ledger)
         try:
             startup_engine.ensure_startup_releases(session_id)
+            initialized_sessions.add(session_id)
         except SkeinIntegrityError:
             # Ledger corruption/tamper is surfaced cleanly on HTTP requests (Promise P7).
             pass
     finally:
         startup_ledger.close()
+
+    def _ensure_session_ready(active_session: str) -> None:
+        if active_session in initialized_sessions:
+            return
+        with session_init_lock:
+            if active_session in initialized_sessions:
+                return
+            init_ledger = SQLiteLedger(db_path)
+            try:
+                init_engine = SkeinEngine(cartridge, init_ledger)
+                init_engine.ensure_startup_releases(active_session)
+            finally:
+                init_ledger.close()
+            initialized_sessions.add(active_session)
 
     tools = (
         tool_registry
@@ -237,14 +321,50 @@ def create_server(
                 return False
             return True
 
-        def _check_auth(self) -> bool:
-            if guard is None:
-                return True
-            result = guard.authenticate(self.headers.get("Authorization"))
-            if not result.ok:
-                self._send_json(result.status, {"error": result.error})
-                return False
-            return True
+        def _authenticate_session(self) -> str | None:
+            if active_provider is None:
+                return session_id
+
+            auth_header = self.headers.get("Authorization")
+            if not auth_header or not auth_header.strip():
+                self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "Sign in required."})
+                return None
+
+            parts = auth_header.strip().split(None, 1)
+            if len(parts) != 2 or parts[0].lower() != "bearer" or not parts[1].strip():
+                self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "Invalid Authorization header."})
+                return None
+
+            raw_token = parts[1].strip()
+            identity = cache.get(raw_token)
+            if identity is None:
+                try:
+                    identity = active_provider.verify(raw_token)
+                except Exception:
+                    self._send_json(
+                        HTTPStatus.UNAUTHORIZED,
+                        {"error": "Invalid or expired sign-in token."},
+                    )
+                    return None
+                cache.put(raw_token, identity)
+
+            # Enforce ALLOWED_EMAILS + email_verified on every request (even on cache hits).
+            email = identity.email.strip().lower()
+            if not email or not identity.email_verified:
+                self._send_json(
+                    HTTPStatus.FORBIDDEN,
+                    {"error": "A verified account email is required."},
+                )
+                return None
+
+            if email not in _current_allowed_emails():
+                self._send_json(
+                    HTTPStatus.FORBIDDEN,
+                    {"error": "This account is not authorized to access this assistant."},
+                )
+                return None
+
+            return derive_identity_session_id(identity, resolved_session_secret)
 
         def _handle_unexpected_error(self) -> None:
             traceback.print_exc(file=sys.stderr)
@@ -303,9 +423,20 @@ def create_server(
                 return
 
             if path == "/api/auth-config":
+                env_auth_domain = os.environ.get("FIREBASE_AUTH_DOMAIN", "").strip()
+                if active_provider is not None:
+                    fb_dict = firebase_web_config.to_public_dict()
+                    if env_auth_domain:
+                        fb_dict["authDomain"] = env_auth_domain
+                    resolved_auth_domain = fb_dict.get("authDomain", "")
+                else:
+                    fb_dict = {}
+                    resolved_auth_domain = env_auth_domain or firebase_web_config.auth_domain
                 payload: dict[str, Any] = {
-                    "auth_required": guard is not None,
-                    "firebase": guard.web_config.to_public_dict() if guard is not None else {},
+                    "auth_required": active_provider is not None,
+                    "auth_provider": active_provider.name if active_provider is not None else provider_name,
+                    "authDomain": resolved_auth_domain,
+                    "firebase": fb_dict,
                     "ui": {
                         "retry_offer": cartridge.authored_lines.get(
                             "retry_offer",
@@ -317,7 +448,8 @@ def create_server(
                 return
 
             if path == "/api/history":
-                if not self._check_auth():
+                active_session = self._authenticate_session()
+                if active_session is None:
                     return
                 limit = DEFAULT_HISTORY_LIMIT
                 qs = parse_qs(parsed.query)
@@ -332,7 +464,8 @@ def create_server(
                         return
                     limit = min(req_limit, MAX_HISTORY_LIMIT)
                 try:
-                    all_messages = _read_history(db_path, cartridge_path, session_id)
+                    _ensure_session_ready(active_session)
+                    all_messages = _read_history(db_path, cartridge_path, active_session)
                 except SkeinIntegrityError as exc:
                     print(f"[integrity error] {exc}", file=sys.stderr)
                     self._send_json(HTTPStatus.CONFLICT, {"error": _FRIENDLY_INTEGRITY_ERROR})
@@ -361,7 +494,8 @@ def create_server(
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
                 return
 
-            if not self._check_auth():
+            active_session = self._authenticate_session()
+            if active_session is None:
                 return
 
             content_type = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
@@ -405,6 +539,7 @@ def create_server(
 
             api_error: str | None = None
             try:
+                _ensure_session_ready(active_session)
                 with turn_lock:
                     ledger = SQLiteLedger(db_path)
                     try:
@@ -416,7 +551,7 @@ def create_server(
                         )
                         cmd_result = commands.dispatch(
                             user_message,
-                            CommandContext(engine=engine, session_id=session_id, seat=seat),
+                            CommandContext(engine=engine, session_id=active_session, seat=seat),
                         )
                         if cmd_result is not None:
                             self._send_json(HTTPStatus.OK, {"reply": cmd_result.output})
@@ -424,12 +559,12 @@ def create_server(
 
                         if clean_msg_id is not None:
                             outcome = engine.run_turn(
-                                session_id,
+                                active_session,
                                 user_message,
                                 message_id=clean_msg_id,
                             )
                         else:
-                            outcome = engine.run_turn(session_id, user_message)
+                            outcome = engine.run_turn(active_session, user_message)
                         api_error = getattr(seat, "last_error", None)
                     finally:
                         ledger.close()
@@ -451,7 +586,9 @@ def create_server(
                 response_body["error"] = api_error
             self._send_json(HTTPStatus.OK, response_body)
 
-    return ThreadingHTTPServer((host, port), ChatHandler)
+    server = ThreadingHTTPServer((host, port), ChatHandler)
+    server.token_cache = cache  # type: ignore[attr-defined]
+    return server
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:

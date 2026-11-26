@@ -1,11 +1,25 @@
 """Thin runtime adapters around the pure Skein core."""
 
+from adapters.auth_base import (
+    DEFAULT_AUTH_PROVIDER,
+    DEFAULT_CACHE_MAX_ENTRIES,
+    DEFAULT_CACHE_TTL_SECONDS,
+    AuthError,
+    AuthProvider,
+    Identity,
+    InternetIdentityProvider,
+    TokenCache,
+    derive_identity_session_id,
+    hash_token_key,
+)
 from adapters.env import load_dotenv
 from adapters.firebase_auth import (
     AuthResult,
     FirebaseAuthGuard,
+    FirebaseAuthProvider,
     FirebaseWebConfig,
     TokenVerificationError,
+    derive_user_session_id,
     load_firebase_web_config,
     parse_allowed_emails,
     parse_allowed_hosts,
@@ -21,17 +35,29 @@ from adapters.openai_seat import (
 )
 
 __all__ = [
+    "AuthError",
+    "AuthProvider",
     "AuthResult",
+    "DEFAULT_AUTH_PROVIDER",
+    "DEFAULT_CACHE_MAX_ENTRIES",
+    "DEFAULT_CACHE_TTL_SECONDS",
     "DEFAULT_MODEL",
     "DEFAULT_REASONING_EFFORT",
     "DEFAULT_SERVICE_TIER",
     "DEFAULT_VERBOSITY",
     "FirebaseAuthGuard",
+    "FirebaseAuthProvider",
     "FirebaseWebConfig",
+    "Identity",
+    "InternetIdentityProvider",
     "OpenAINarratorSeat",
+    "TokenCache",
     "TokenVerificationError",
     "UsageStats",
+    "derive_identity_session_id",
+    "derive_user_session_id",
     "extract_emission",
+    "hash_token_key",
     "load_dotenv",
     "load_firebase_web_config",
     "parse_allowed_emails",

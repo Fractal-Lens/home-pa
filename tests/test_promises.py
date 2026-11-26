@@ -1,4 +1,4 @@
-"""Promise verification tests mapped 1-to-1 to promises.md (P1 through P13).
+"""Promise verification tests mapped 1-to-1 to promises.md / PROMISES.md (P1 through P35).
 
 Each test checks real, observable behavior for its promise.
 Status lifecycle in promises.md: planned -> failing -> proven.
@@ -1387,7 +1387,8 @@ def test_p15_server_refuses_public_allowed_hosts_without_email_allowlist(
             narrator_seat=_QuietNarrator(),
         )
 
-    # 3. With a configured allow-list -> starts cleanly, and requests without a token get HTTP 401.
+    # 3. With a configured allow-list + SESSION_SECRET -> starts cleanly, and requests without a token get HTTP 401.
+    monkeypatch.setenv("SESSION_SECRET", "test-p15-session-secret-0123456789")
     guard = FirebaseAuthGuard(
         allowed_emails=["pm@household.example", "partner@household.example"],
         web_config=FirebaseWebConfig(api_key="k", auth_domain="d", project_id="p", app_id="a"),
@@ -2133,9 +2134,9 @@ def test_p21_resent_message_with_same_message_id_is_billed_and_committed_once(
 
 
 # ---------------------------------------------------------------------------
-# P14 (Security / SSRF). Redirect-safe SSRF blocking & IPv4-mapped IPv6 guard
+# P22. Webpage fetching blocks SSRF redirects, non-global/IPv4-mapped IPv6 targets, and DNS failures
 # ---------------------------------------------------------------------------
-def test_p14_webpage_ssrf_blocks_redirects_and_ipv4_mapped_ipv6(
+def test_p22_webpage_ssrf_blocks_redirects_and_ipv4_mapped_ipv6(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -3850,3 +3851,509 @@ def test_p33_yes_to_retry_no_buttons_and_idempotent_resend(
     for btn in buttons:
         low = btn.lower()
         assert "retry" not in low and "try again" not in low, f"Unexpected retry button: {btn}"
+
+
+# ---------------------------------------------------------------------------
+# P34. One site, one private thread per signed-in user (HMAC session + dev DB)
+# ---------------------------------------------------------------------------
+def test_p34_per_user_private_sessions_isolation_session_secret_and_chat_dev_db(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import chat as cli_chat
+    from adapters.firebase_auth import (
+        FirebaseAuthGuard,
+        FirebaseWebConfig,
+        TokenVerificationError,
+        derive_user_session_id,
+    )
+
+    monkeypatch.delenv("ALLOWED_EMAILS", raising=False)
+    monkeypatch.delenv("ALLOWED_HOSTS", raising=False)
+    monkeypatch.delenv("SESSION_SECRET", raising=False)
+
+    # 1. chat.py default DB differs from app.py's (pa_dev.sqlite3 vs pa_chat.sqlite3) and prints DB path.
+    assert cli_chat.DEFAULT_DB.name == "pa_dev.sqlite3"
+    assert web_app.DEFAULT_DB.name == "pa_chat.sqlite3"
+    assert cli_chat.DEFAULT_DB != web_app.DEFAULT_DB
+
+    chat_custom_db = tmp_path / "custom_dev.sqlite3"
+
+    class _ChatStubSeat:
+        model = "gpt-6.1-terra"
+        last_error = None
+        last_usage = None
+
+        def narrate(self, viewport: Any) -> str:
+            return "hi"
+
+    monkeypatch.setattr(cli_chat, "OpenAINarratorSeat", lambda **kw: _ChatStubSeat())
+    monkeypatch.setattr("builtins.input", lambda _prompt="": "/quit")
+    rc_chat = cli_chat.main(["--db", str(chat_custom_db), "--session", "sess_p34_cli_01234567"])
+    assert rc_chat == 0
+    chat_stdout = capsys.readouterr().out
+    assert str(chat_custom_db) in chat_stdout
+
+    # 2. Missing SESSION_SECRET refuses startup when auth is ON.
+    tokens: dict[str, dict[str, Any]] = {
+        "tok_alice_phone": {
+            "uid": "uid_alice_secret_9911",
+            "email": "alice@household.example",
+            "email_verified": True,
+        },
+        "tok_alice_laptop": {
+            "uid": "uid_alice_secret_9911",
+            "email": "alice@household.example",
+            "email_verified": True,
+        },
+        "tok_bob_phone": {
+            "uid": "uid_bob_secret_8822",
+            "email": "bob@household.example",
+            "email_verified": True,
+        },
+    }
+
+    def verifier(tok: str) -> dict[str, Any]:
+        if tok not in tokens:
+            raise TokenVerificationError("bad token")
+        return tokens[tok]
+
+    guard = FirebaseAuthGuard(
+        allowed_emails=["alice@household.example", "bob@household.example"],
+        web_config=FirebaseWebConfig(api_key="k", auth_domain="d", project_id="p", app_id="a"),
+        token_verifier=verifier,
+    )
+
+    db_path = tmp_path / "p34_multiuser.sqlite3"
+    with pytest.raises(ValueError, match="SESSION_SECRET"):
+        web_app.create_server(
+            host="127.0.0.1",
+            port=0,
+            db_path=db_path,
+            cartridge_path=CARTRIDGE_PATH,
+            narrator_seat=_ChatStubSeat(),
+            auth_guard=guard,
+        )
+
+    # 3. With SESSION_SECRET configured, derive opaque HMAC-SHA256 session IDs per uid.
+    secret = "p34-hmac-secret-key-9876543210"
+    monkeypatch.setenv("SESSION_SECRET", secret)
+
+    sid_alice = derive_user_session_id("uid_alice_secret_9911", secret)
+    sid_bob = derive_user_session_id("uid_bob_secret_8822", secret)
+    assert sid_alice.startswith("sess_u_") and len(sid_alice) == len("sess_u_") + 24
+    assert sid_bob.startswith("sess_u_") and len(sid_bob) == len("sess_u_") + 24
+    assert sid_alice != sid_bob
+    for raw_ident in (
+        "alice@household.example",
+        "bob@household.example",
+        "uid_alice_secret_9911",
+        "uid_bob_secret_8822",
+    ):
+        assert raw_ident not in sid_alice
+        assert raw_ident not in sid_bob
+
+    # Seed Alice's session on an older 1.8.0 cartridge to verify lazy ensure_startup_releases per session!
+    v180_xml = (
+        CARTRIDGE_PATH.read_text(encoding="utf-8")
+        .replace('version="1.9.0"', 'version="1.8.0"', 1)
+        .replace("Reply in plain text only.", "Older 1.8.0 rule.")
+    )
+    v180_path = tmp_path / "p34_v180.xml"
+    v180_path.write_text(v180_xml, encoding="utf-8")
+    seed_ledger = SQLiteLedger(db_path)
+    try:
+        SkeinEngine(load_cartridge(v180_path), seed_ledger).run_turn(
+            sid_alice, "Alice earlier turn on 1.8.0", now_utc=FIXED_UTC
+        )
+    finally:
+        seed_ledger.close()
+
+    # Build a fake OpenAI transport that saves different notes for Alice and Bob & records all viewports.
+    captured_payloads: list[dict[str, Any]] = []
+    call_count = {"n": 0}
+
+    def multiuser_transport(url: str, headers: dict[str, str], payload: dict[str, Any]) -> dict[str, Any]:
+        captured_payloads.append(payload)
+        call_count["n"] += 1
+        body_text = json.dumps(payload)
+        if "Save AliceItem" in body_text and not any(
+            isinstance(item, dict) and item.get("type") == "function_call_output"
+            for item in payload.get("input", [])
+        ):
+            return {
+                "output": [
+                    {
+                        "type": "function_call",
+                        "call_id": "p34_alice_note",
+                        "name": "save_note",
+                        "arguments": json.dumps({"list_name": "groceries", "item": "AliceItem"}),
+                    }
+                ],
+                "usage": {"input_tokens": 150, "output_tokens": 12, "input_tokens_details": {"cached_tokens": 0}},
+            }
+        if "Save BobItem" in body_text and not any(
+            isinstance(item, dict) and item.get("type") == "function_call_output"
+            for item in payload.get("input", [])
+        ):
+            return {
+                "output": [
+                    {
+                        "type": "function_call",
+                        "call_id": "p34_bob_note",
+                        "name": "save_note",
+                        "arguments": json.dumps({"list_name": "groceries", "item": "BobItem"}),
+                    }
+                ],
+                "usage": {"input_tokens": 150, "output_tokens": 12, "input_tokens_details": {"cached_tokens": 0}},
+            }
+        if "Save AliceItem" in body_text:
+            return _ok_response("Saved AliceItem for Alice.")
+        if "Save BobItem" in body_text:
+            return _ok_response("Saved BobItem for Bob.")
+        return _ok_response("General reply.")
+
+    tools = build_default_tool_registry(db_path=db_path, now_fn=lambda: FIXED_UTC)
+    seat = OpenAINarratorSeat(
+        api_key="sk-test-fake",
+        tool_registry=tools,
+        transport=multiuser_transport,
+    )
+    server = web_app.create_server(
+        host="127.0.0.1",
+        port=0,
+        db_path=db_path,
+        cartridge_path=CARTRIDGE_PATH,
+        narrator_seat=seat,
+        tool_registry=tools,
+        auth_guard=guard,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    port = server.server_port
+
+    def _http(method: str, path: str, token: str, payload: dict[str, Any] | None = None) -> tuple[int, dict[str, Any]]:
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        hdrs = {"Host": f"127.0.0.1:{port}", "Authorization": f"Bearer {token}"}
+        raw = None
+        if payload is not None:
+            raw = json.dumps(payload).encode("utf-8")
+            hdrs["Content-Type"] = "application/json"
+        conn.request(method, path, body=raw, headers=hdrs)
+        resp = conn.getresponse()
+        data = json.loads(resp.read().decode("utf-8"))
+        conn.close()
+        return resp.status, data
+
+    try:
+        # Alice saves AliceItem on phone (triggers lazy cartridge_release 1.8.0 -> 1.9.0 cleanly!).
+        st_a, body_a = _http(
+            "POST",
+            "/api/chat",
+            "tok_alice_phone",
+            {"message": "Save AliceItem", "message_id": "shared-msg-id-1"},
+        )
+        assert st_a == 200 and body_a["reply"] == "Saved AliceItem for Alice."
+
+        # Bob saves BobItem on his phone (even reusing the same message_id — isolated per session!).
+        st_b, body_b = _http(
+            "POST",
+            "/api/chat",
+            "tok_bob_phone",
+            {"message": "Save BobItem", "message_id": "shared-msg-id-1"},
+        )
+        assert st_b == 200 and body_b["reply"] == "Saved BobItem for Bob."
+
+        # Resending Alice's message_id returns her saved reply with 0 extra model calls.
+        calls_before_dup = call_count["n"]
+        st_a_dup, body_a_dup = _http(
+            "POST",
+            "/api/chat",
+            "tok_alice_laptop",
+            {"message": "Save AliceItem", "message_id": "shared-msg-id-1"},
+        )
+        assert st_a_dup == 200 and body_a_dup["reply"] == "Saved AliceItem for Alice."
+        assert call_count["n"] == calls_before_dup
+
+        # Each user's /api/history shows ONLY their own turns.
+        st_ah, hist_a_phone = _http("GET", "/api/history", "tok_alice_phone")
+        st_ah2, hist_a_laptop = _http("GET", "/api/history", "tok_alice_laptop")
+        st_bh, hist_b = _http("GET", "/api/history", "tok_bob_phone")
+        assert st_ah == 200 and st_ah2 == 200 and st_bh == 200
+
+        # Same account on a second device sees the exact same history.
+        assert hist_a_laptop == hist_a_phone
+        alice_texts = [m["text"] for m in hist_a_phone["messages"]]
+        bob_texts = [m["text"] for m in hist_b["messages"]]
+        assert "Save AliceItem" in alice_texts
+        assert "Alice earlier turn on 1.8.0" in alice_texts
+        assert "Save BobItem" not in alice_texts
+        assert "Save BobItem" in bob_texts
+        assert "Save AliceItem" not in bob_texts
+
+        # Lists saved by one are invisible to the other (`skein: notes`).
+        st_an, notes_a = _http("POST", "/api/chat", "tok_alice_laptop", {"message": "skein: notes"})
+        st_bn, notes_b = _http("POST", "/api/chat", "tok_bob_phone", {"message": "skein: notes"})
+        assert st_an == 200 and "AliceItem" in notes_a["reply"] and "BobItem" not in notes_a["reply"]
+        assert st_bn == 200 and "BobItem" in notes_b["reply"] and "AliceItem" not in notes_b["reply"]
+
+        # `skein: diagnostic` shows each caller's own derived session ID (never email or uid).
+        st_ad, diag_a = _http("POST", "/api/chat", "tok_alice_phone", {"message": "skein: diagnostic"})
+        st_bd, diag_b = _http("POST", "/api/chat", "tok_bob_phone", {"message": "skein: diagnostic"})
+        assert st_ad == 200 and sid_alice in diag_a["reply"] and sid_bob not in diag_a["reply"]
+        assert st_bd == 200 and sid_bob in diag_b["reply"] and sid_alice not in diag_b["reply"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    # 4. Verify lazy cartridge_release ran ONCE for Alice (1.8.0 -> 1.9.0) and NO raw email/uid
+    #    appears anywhere in viewports, ledger entries, or raw_pile rows.
+    check_conn = sqlite3.connect(db_path)
+    all_ledger_rows = check_conn.execute("SELECT session_id, event_type, payload_json FROM ledger_entries").fetchall()
+    all_raw_rows = check_conn.execute("SELECT fingerprint, content FROM raw_pile").fetchall()
+    check_conn.close()
+
+    alice_cart_releases = [
+        json.loads(pj)
+        for s, et, pj in all_ledger_rows
+        if s == sid_alice and et == "cartridge_release"
+    ]
+    assert sum(1 for r in alice_cart_releases if r.get("version") == "1.9.0") == 1
+
+    full_dump = json.dumps(captured_payloads) + json.dumps(all_ledger_rows) + json.dumps(all_raw_rows)
+    for forbidden in (
+        "alice@household.example",
+        "bob@household.example",
+        "uid_alice_secret_9911",
+        "uid_bob_secret_8822",
+    ):
+        assert forbidden not in full_dump, f"Leaked identity {forbidden!r} into viewports or ledger"
+
+
+# ---------------------------------------------------------------------------
+# P35. Pluggable auth interface, SHA-256 token cache, and home-screen sign-in
+# ---------------------------------------------------------------------------
+def test_p35_pluggable_auth_token_cache_and_homescreen_signin(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import hashlib
+    import hmac
+    from adapters.auth_base import (
+        AuthProvider,
+        Identity,
+        TokenCache,
+        derive_identity_session_id,
+        hash_token_key,
+    )
+    from adapters.firebase_auth import (
+        FirebaseAuthProvider,
+        FirebaseWebConfig,
+        TokenVerificationError,
+        derive_user_session_id,
+    )
+
+    monkeypatch.delenv("ALLOWED_EMAILS", raising=False)
+    monkeypatch.delenv("ALLOWED_HOSTS", raising=False)
+    monkeypatch.delenv("AUTH_PROVIDER", raising=False)
+    monkeypatch.delenv("FIREBASE_AUTH_DOMAIN", raising=False)
+    monkeypatch.setenv("SESSION_SECRET", "p35-session-secret-0123456789")
+
+    # 1. AUTH_PROVIDER=internet_identity refuses startup with a clear "not implemented yet" message.
+    monkeypatch.setenv("AUTH_PROVIDER", "internet_identity")
+    with pytest.raises((NotImplementedError, ValueError, RuntimeError), match="not implemented yet"):
+        web_app.create_server(
+            host="127.0.0.1",
+            port=0,
+            db_path=tmp_path / "p35_ii.sqlite3",
+            cartridge_path=CARTRIDGE_PATH,
+            narrator_seat=None,
+        )
+    monkeypatch.delenv("AUTH_PROVIDER", raising=False)
+
+    # 2. Firebase session IDs stay bit-for-bit identical to Block 12C (HMAC of uid alone);
+    #    non-Firebase providers hash "provider:subject_id" so providers can never collide.
+    secret = "p35-session-secret-0123456789"
+    expected_fb_sid = (
+        "sess_u_"
+        + hmac.new(secret.encode("utf-8"), b"uid_stable_42", hashlib.sha256).hexdigest()[:24]
+    )
+    assert derive_user_session_id("uid_stable_42", secret) == expected_fb_sid
+    assert (
+        derive_identity_session_id(
+            Identity(provider="firebase", subject_id="uid_stable_42", email="a@x.test", email_verified=True),
+            secret,
+        )
+        == expected_fb_sid
+    )
+    other_sid = derive_identity_session_id(
+        Identity(provider="other_idp", subject_id="uid_stable_42", email="a@x.test", email_verified=True),
+        secret,
+    )
+    expected_other_sid = (
+        "sess_u_"
+        + hmac.new(secret.encode("utf-8"), b"other_idp:uid_stable_42", hashlib.sha256).hexdigest()[:24]
+    )
+    assert other_sid == expected_other_sid
+    assert other_sid != expected_fb_sid
+
+    # 3. TokenCache enforces 256-entry FIFO cap, SHA-256 keys (never raw tokens), and 10m TTL cap.
+    unit_clock = {"t": 10_000.0}
+    unit_cache = TokenCache(clock=lambda: unit_clock["t"])
+    for i in range(260):
+        tok_i = f"raw-secret-bearer-{i:04d}"
+        unit_cache.put(
+            tok_i,
+            Identity(
+                provider="firebase",
+                subject_id=f"u{i}",
+                email=f"u{i}@example.com",
+                email_verified=True,
+                expires_at=unit_clock["t"] + 3600.0,  # 1 hour token expiry
+            ),
+        )
+    assert len(unit_cache) == 256
+    assert unit_cache.get("raw-secret-bearer-0000") is None  # oldest dropped first
+    assert unit_cache.get("raw-secret-bearer-0003") is None
+    assert unit_cache.get("raw-secret-bearer-0004") is not None
+    assert unit_cache.get("raw-secret-bearer-0259") is not None
+    # Keys are SHA-256 hashes only — never raw tokens.
+    assert all("raw-secret-bearer" not in k and len(k) == 64 for k in unit_cache.keys())
+    # 10-minute cap overrides longer 1-hour token expiry.
+    unit_clock["t"] += 601.0
+    assert unit_cache.get("raw-secret-bearer-0259") is None
+
+    # 4. FirebaseAuthProvider satisfies AuthProvider; test live HTTP cache hit, expiry rejection,
+    #    immediate ALLOWED_EMAILS revocation, zero raw-token leaks, and /api/auth-config authDomain.
+    fake_clock = {"t": 20_000.0}
+    verify_calls = {"n": 0}
+    raw_tok_alice = "secret_raw_token_alice_xyz987654321"
+    raw_tok_short = "secret_raw_token_short_exp_11223344"
+
+    def fake_verifier(tok: str) -> dict[str, Any]:
+        verify_calls["n"] += 1
+        if tok == raw_tok_alice:
+            return {
+                "uid": "uid_stable_42",
+                "email": "alice@household.example",
+                "email_verified": True,
+                "exp": fake_clock["t"] + 300.0,
+            }
+        if tok == raw_tok_short:
+            # Expires at t=20_005 (5 seconds from start).
+            return {
+                "uid": "uid_short_99",
+                "email": "alice@household.example",
+                "email_verified": True,
+                "exp": 20_005.0,
+            }
+        raise TokenVerificationError("bad token")
+
+    fb_provider = FirebaseAuthProvider(
+        web_config=FirebaseWebConfig(
+            api_key="AIzaFake",
+            auth_domain="demo-proj.firebaseapp.com",
+            project_id="demo-proj",
+            app_id="1:1:web:1",
+        ),
+        token_verifier=fake_verifier,
+        clock=lambda: fake_clock["t"],
+    )
+    assert isinstance(fb_provider, AuthProvider)
+    assert fb_provider.name == "firebase"
+
+    monkeypatch.setenv("ALLOWED_EMAILS", "alice@household.example")
+    monkeypatch.setenv("FIREBASE_AUTH_DOMAIN", "chat.example.com")
+
+    class _StubSeat:
+        last_error = None
+
+        def narrate(self, viewport: Any) -> str:
+            return "Hello!"
+
+    live_cache = TokenCache(clock=lambda: fake_clock["t"])
+    db_path = tmp_path / "p35_live.sqlite3"
+    server = web_app.create_server(
+        host="127.0.0.1",
+        port=0,
+        db_path=db_path,
+        cartridge_path=CARTRIDGE_PATH,
+        narrator_seat=_StubSeat(),
+        auth_provider=fb_provider,
+        token_cache=live_cache,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    port = server.server_port
+
+    def _get(path: str, token: str | None = None) -> tuple[int, dict[str, Any]]:
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        hdrs = {"Host": f"127.0.0.1:{port}"}
+        if token is not None:
+            hdrs["Authorization"] = f"Bearer {token}"
+        conn.request("GET", path, headers=hdrs)
+        resp = conn.getresponse()
+        data = json.loads(resp.read().decode("utf-8"))
+        conn.close()
+        return resp.status, data
+
+    try:
+        # /api/auth-config includes authDomain from FIREBASE_AUTH_DOMAIN.
+        st_cfg, cfg = _get("/api/auth-config")
+        assert st_cfg == 200
+        assert cfg["authDomain"] == "chat.example.com"
+        assert cfg["firebase"]["authDomain"] == "chat.example.com"
+
+        # First request verifies once; second request with same token is a cache hit!
+        st1, _ = _get("/api/history", raw_tok_alice)
+        st2, _ = _get("/api/history", raw_tok_alice)
+        assert st1 == 200 and st2 == 200
+        assert verify_calls["n"] == 1
+
+        # Cache key is SHA-256 of the token, never the raw token.
+        cache_keys = live_cache.keys()
+        assert hash_token_key(raw_tok_alice) in cache_keys
+        assert all(raw_tok_alice not in k for k in cache_keys)
+
+        # Short-lived token verifies, hits cache while valid, then is rejected once expired!
+        st_s1, _ = _get("/api/history", raw_tok_short)
+        st_s2, _ = _get("/api/history", raw_tok_short)
+        assert st_s1 == 200 and st_s2 == 200
+        assert verify_calls["n"] == 2  # only 1 verify call for raw_tok_short
+
+        fake_clock["t"] = 20_010.0  # past exp=20_005.0
+        st_expired, _ = _get("/api/history", raw_tok_short)
+        assert st_expired == 401
+
+        # Removing alice from ALLOWED_EMAILS blocks her cached token IMMEDIATELY on the next request!
+        calls_before_revoke = verify_calls["n"]
+        monkeypatch.setenv("ALLOWED_EMAILS", "someone-else@household.example")
+        st_revoked, _ = _get("/api/history", raw_tok_alice)
+        assert st_revoked == 403
+        assert verify_calls["n"] == calls_before_revoke  # still a cache hit, blocked by allow-list!
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    # No raw token appears in captured logs.
+    captured_io = capsys.readouterr()
+    combined_logs = captured_io.out + captured_io.err
+    assert raw_tok_alice not in combined_logs
+    assert raw_tok_short not in combined_logs
+
+    # 5. web/index.html supports standalone signInWithRedirect + getRedirectResult; README documents generic proxy.
+    html = (REPO_ROOT / "web" / "index.html").read_text(encoding="utf-8")
+    assert "display-mode: standalone" in html
+    assert "navigator.standalone" in html
+    assert "signInWithRedirect" in html
+    assert "signInWithPopup" in html
+    assert "getRedirectResult" in html
+
+    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    assert "/__/auth/*" in readme
+    assert "<project>.firebaseapp.com" in readme
+    assert "authDomain" in readme

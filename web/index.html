@@ -486,7 +486,10 @@
           return;
         }
 
-        const fb = cfg.firebase || {};
+        const fb = Object.assign({}, cfg.firebase || {});
+        if (!fb.authDomain && typeof cfg.authDomain === "string" && cfg.authDomain.trim()) {
+          fb.authDomain = cfg.authDomain.trim();
+        }
         if (!fb.apiKey || !fb.authDomain || !fb.projectId) {
           showAuthGate("Firebase Sign-In is not configured on the server yet.");
           googleSigninBtn.disabled = true;
@@ -500,9 +503,24 @@
         firebaseAuth = authMod.getAuth(fbApp);
         const provider = new authMod.GoogleAuthProvider();
 
+        const isStandalone = () =>
+          (typeof window.matchMedia === "function" &&
+            window.matchMedia("(display-mode: standalone)").matches) ||
+          navigator.standalone === true;
+
+        try {
+          await authMod.getRedirectResult(firebaseAuth);
+        } catch (err) {
+          showAuthGate(err.message || "Google sign-in failed.");
+        }
+
         googleSigninBtn.addEventListener("click", async () => {
           try {
-            await authMod.signInWithPopup(firebaseAuth, provider);
+            if (isStandalone()) {
+              await authMod.signInWithRedirect(firebaseAuth, provider);
+            } else {
+              await authMod.signInWithPopup(firebaseAuth, provider);
+            }
           } catch (err) {
             showAuthGate(err.message || "Google sign-in failed.");
           }

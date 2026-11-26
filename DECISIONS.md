@@ -19,6 +19,7 @@
 - **Date:** 2026-11-23
 - **Status:** `Active` (code achieved; VM deploy & backups pending in ADR-011)
 - **Summary:** *(Preserves original `2026-11-23 — SQLite on a Compute Engine e2-micro` decision.)* SkeinLite stays on a single local SQLite file (`pa_chat.sqlite3`) holding both the append-only hash-chained ledger (`ledger_entries`, `ledger_idempotency`) and the disposable, per-session `pa_notes` projection (rebuilt from the ledger on startup and synced on commit, with atomic in-memory staging so failed turns never mutate history or notes). Hosted on a single always-on Google Compute Engine `e2-micro` VM (`region`, Oregon) binding `127.0.0.1:8000` behind Caddy (HTTPS) and managed by `systemd`. App code stays portable to any small Linux server; only `deploy/` and backup upload scripts may reference Google services.
+- **Status update (2026-11-26):** `pa_notes` projection superseded by ADR-021 on 2026-11-26; payload storage extended by ADR-018 and separate dev database by ADR-016.
 
 ---
 
@@ -33,6 +34,7 @@
 - **Date:** 2026-11-23
 - **Status:** `Achieved`
 - **Summary:** `adapters/openai_seat.py` defaults to `gpt-6.1-terra`, `service_tier="default"` (Standard speed, overridable via `OPENAI_SERVICE_TIER`, overriding any project-level Fast default), `reasoning={"effort": "low"}` (no summary), `text={"verbosity": "medium"}`, and stateless `store: false` with refusal handling, empty/untagged live-reply guards, `<em>` shorthand unwrapping, and `Retry-After` / exponential backoff.
+- **Status update (2026-11-26):** Emission-tag retry behavior superseded by ADR-014 on 2026-11-26; OpenAI request packaging and explicit prompt caching updated by ADR-020 on 2026-11-26.
 
 ---
 
@@ -54,6 +56,7 @@
 - **Date:** 2026-11-23
 - **Status:** `Achieved`
 - **Summary:** SkeinLite serves its own minimal installable PWA (`web/index.html`, `manifest.webmanifest`, `sw.js`, allow-listed icons) on a single origin behind Caddy, with an explicit static offline shell, `Cache-Control: no-store` on all `/api/` routes, strict `Host` and `Origin` checks, paginated history (`50` default / `200` max), and `message_id` retry deduplication. A separate multi-bot PWA shell is deferred unless multiple independent SkeinBots need one launcher later.
+- **Status update (2026-11-26):** Retry UX updated by ADR-022 on 2026-11-26; standalone home-screen redirect sign-in added by ADR-019 on 2026-11-26.
 
 ---
 
@@ -61,6 +64,7 @@
 - **Date:** 2026-11-23
 - **Status:** `Pending` (currently implemented with Firebase Authentication + `ALLOWED_EMAILS`)
 - **Summary:** Today Firebase is used strictly for Google Sign-In token verification (`adapters/firebase_auth.py`), with startup guards refusing to boot without `ALLOWED_EMAILS` whenever `--require-auth`, `ALLOWED_HOSTS`, or a non-loopback bind host is configured. Pending decision: confirm keeping Firebase Authentication strictly for sign-in, or replace it with direct Google OAuth / non-Firebase auth to remove Firebase from the stack completely.
+- **Status update (2026-11-26):** Superseded by ADR-019 on 2026-11-26 (and ADR-016 for per-user sessions).
 
 ---
 
@@ -75,6 +79,7 @@
 - **Date:** 2026-11-23
 - **Status:** `Pending`
 - **Summary:** Currently `P4` uses a 20-turn FIFO sliding window while full history stays permanently in SQLite. Pending decision: keep FIFO as-is for SkeinLite or add chunked eviction / `skein: collapse` to preserve `P4` KV-cache prefix hits past Turn 21.
+- **Status update (2026-11-26):** Superseded by ADR-012 on 2026-11-26.
 
 ---
 
@@ -82,3 +87,120 @@
 - **Date:** 2026-11-23
 - **Status:** `Pending`
 - **Summary:** Create `deploy/` assets for the `e2-micro` VM: Caddy HTTPS reverse proxy configuration, `systemd` service unit running `app.py --require-auth` on `127.0.0.1:8000`, 1 GB swap setup, and a nightly backup script using SQLite's online backup API (`sqlite3.Connection.backup()`) that runs `verify_chain` on the backup before uploading to Cloud Storage (Block 9).
+
+---
+
+## ADR-012 — Chunked `P4` History Window (30→20 Turns) with ~30k-Token Size Cap
+- **Date:** 2026-11-26
+- **Status:** `Achieved` (supersedes ADR-010)
+- **Context:** A 20-turn FIFO window dropped one turn on every new message past turn 20, invalidating the prompt-cache prefix on every single turn and offering no protection against unusually large turns.
+- **Decision:** Replace `history_window` in `SkeinEngine` with `max_turns=30`, `evict_chunk=10`, and `max_history_tokens=30000` (each turn measured as `ceil(len(canonical <turn> XML) / 4)`). Evict oldest turns in chunks of 10 (dropping from 30 to 21 turns at `T=31` and `T=41`, or earlier when the token cap is exceeded), with a single-turn fallback that always retains at least the newest turn.
+- **Consequence:** Prompt-cache prefixes remain byte-identical across 10-turn stretches instead of busting every turn, total prompt size stays bounded, and `history_total_turns`/`shown`/`omitted` remain exact.
+
+---
+
+## ADR-013 — Inline Per-Turn Token Usage & Daily Usage Report
+- **Date:** 2026-11-26
+- **Status:** `Achieved`
+- **Context:** Understanding prompt-cache hit rates, cache-write overhead, and daily spend requires durable token telemetry even when conversation text is later removed.
+- **Decision:** Add `cache_write_tokens` (summed across tool rounds) and `service_tier` to `UsageStats`; record inline numeric `"usage"` (`model`, `service_tier`, `input_tokens`, `cached_tokens`, `cache_write_tokens`, `output_tokens`, integer `tool_calls` count) on `turn_committed` when a seat ran (omitted offline); surface `cache_write` in `skein: diagnostic` and `chat.py --debug`; ship `usage_report.py` with a clearly commented per-1M-token price table.
+- **Consequence:** Daily token and cost summaries work directly from the append-only ledger without touching `raw_pile`, and erasing sensitive chat text never corrupts usage accounting.
+
+---
+
+## ADR-014 — Single-Call Untagged Fallback, Forgiving Commands & Plain-Text Cartridge Rule
+- **Date:** 2026-11-26
+- **Status:** `Achieved` (partially supersedes ADR-004)
+- **Context:** Retrying a live reply solely because `<emission>` tags were omitted doubled API spend when untagged fallback was already enabled; strict casing on `skein:` commands sent typos to the model; markdown formatting cluttered chat bubbles.
+- **Decision:** Set `emission_retries_left = 0` when `allow_untagged_fallback=True` (strict retry behavior stays unchanged when fallback is off); make `skein:` commands case-insensitive with optional spaces and handle unknown commands locally; update `cartridges/pa_v1/blueprint.xml` to v1.9.0 with `r_plain_text`, `r_time`, updated window guidance, and `retry_offer`.
+- **Consequence:** Untagged replies in live web/CLI chat cost one API call instead of two, mistyped local commands never leak to the model, and replies render cleanly as plain text.
+
+---
+
+## ADR-015 — Always-On Local Clock Context in `P4` & Timestamped History Turns
+- **Date:** 2026-11-26
+- **Status:** `Achieved`
+- **Context:** Without clock fields in `P4`, the model either guessed today's date/time or spent an extra tool round just to know what day it was or how long had elapsed since the previous message.
+- **Decision:** Keep each committed turn's `chronos_ts` in the reducer, render `<turn role="..." at="YYYY-MM-DD HH:MM">` in the cartridge's local timezone without mutating committed bytes, and populate `now_local_date`, `now_weekday`, `now_local_time`, `timezone`, and `since_last_message` inside `<fields>` strictly below `</recent_turns>`.
+- **Consequence:** The model always knows the current local date, weekday, time, and elapsed gap while committed `<recent_turns>` bytes stay frozen for prompt caching.
+
+---
+
+## ADR-016 — One Site, One Private Thread per Person & Separate Dev Database
+- **Date:** 2026-11-26
+- **Status:** `Achieved`
+- **Context:** Sharing one `DEFAULT_SESSION` across all allowed household accounts mixed personal chats and lists together, and running local `chat.py` against `pa_chat.sqlite3` risked polluting web chat state.
+- **Decision:** When auth is enabled, derive each caller's session ID via `"sess_u_" + HMAC-SHA256(SESSION_SECRET, uid)[:24]` (refusing startup without `SESSION_SECRET`), route turns, `/api/history`, `message_id` dedup, lists, and `skein:` commands to the caller's session, run `ensure_startup_releases` lazily once per session per process under a lock, and default `chat.py` to `pa_dev.sqlite3` while printing which DB it opened.
+- **Consequence:** Each signed-in person has an isolated private thread and lists synced across all their devices with zero raw emails or UIDs in session IDs, viewports, or ledger payloads; `SESSION_SECRET` must remain permanent once set so sessions are not orphaned.
+
+---
+
+## ADR-017 — Atomic Multi-Event Turn Commits via `append_batch`
+- **Date:** 2026-11-26
+- **Status:** `Achieved`
+- **Context:** Appending staged releases, `scene_change`, `tool_call`, and `turn_committed` events in separate transactions could leave half-committed events in SQLite if a later write failed.
+- **Decision:** Add `SQLiteLedger.append_batch` (and add it to `LedgerStore`) to chain and insert all turn events and record `idempotency_key` on the final event inside one `BEGIN IMMEDIATE ... COMMIT` transaction (rolling back everything on error), and use it in `SkeinEngine.run_turn`.
+- **Consequence:** Every committed turn saves completely or not at all, eliminating torn multi-event writes.
+
+---
+
+## ADR-018 — Fingerprinted Ledger Plus Removable Content-Addressed `raw_pile`
+- **Date:** 2026-11-26
+- **Status:** `Achieved`
+- **Context:** An append-only hash-chained ledger cannot delete inline text without breaking the chain, yet household users need a clean way to forget sensitive messages or tool outputs.
+- **Decision:** Add `skein/raw_pile.py` and table `raw_pile(fingerprint TEXT PRIMARY KEY, content TEXT NOT NULL, first_seen_ts TEXT NOT NULL)` keyed by `"sha256:raw-v1:<hex>"`. Externalize `turn_committed` (`player_input`, `emission`) and `tool_call` (`inputs`, `result` as canonical JSON) into `{"$raw": "<fp>"}` refs inserted in the same `append_batch` transaction. Run `verify_chain` strictly on stored entries before hydrating copies (verifying every fetched fingerprint and raising `SkeinIntegrityError` on mismatch; missing rows hydrate to `"[removed]"` and skip removed tool calls for notes). Provide transactional `remove_raw` (appends `"raw_removed"` tombstone + deletes raw row) and CLI `forget.py` (`--find`, dry-run `--turn`, `--yes`).
+- **Consequence:** Sensitive conversation text can be erased cleanly without breaking ledger verification, tampering with `raw_pile` is caught on replay, and older inline ledgers remain readable. Because identical text is stored once, removing a fingerprint removes every copy referencing it.
+
+---
+
+## ADR-019 — Pluggable Auth Interface, SHA-256 Token Cache & Home-Screen Redirect Sign-In
+- **Date:** 2026-11-26
+- **Status:** `Achieved` (supersedes ADR-008)
+- **Context:** Coupling `app.py` directly to Firebase made future auth providers harder, verifying every request over the network added latency, and iPhone standalone PWAs block `signInWithPopup`.
+- **Decision:** Introduce `adapters/auth_base.py` (`AuthProvider.verify(token) -> Identity`, `TokenCache`, `derive_identity_session_id`, and placeholder `InternetIdentityProvider` refusing startup until implemented); select the provider via `AUTH_PROVIDER` (default `"firebase"`); keep Firebase session IDs unchanged (`HMAC(uid)`) while future providers use `HMAC("provider:subject_id")`; cache verified identities in memory keyed strictly by `SHA-256(token)` up to `min(token_exp, 10m)` capped at 256 oldest-first entries while running `ALLOWED_EMAILS` + `email_verified` in `app.py` on every request; use `signInWithRedirect` + `getRedirectResult` in standalone mode and expose `authDomain` via `/api/auth-config`.
+- **Consequence:** Repeated requests avoid redundant verification calls while email revocations and token expiries take effect immediately, iPhone home-screen sign-in works via redirect + Caddy proxy, and future identity providers can plug in without colliding session IDs.
+
+---
+
+## ADR-020 — OpenAI Packaging (`developer` Message, Turn-Boundary Blocks & Explicit Cache Markers)
+- **Date:** 2026-11-26
+- **Status:** `Achieved` (updates ADR-004)
+- **Context:** Passing `P0–P3` via `instructions` and `P4` as one monolithic string missed explicit cache breakpoints on models supporting explicit prompt caching.
+- **Decision:** In `adapters/openai_seat.py` (without changing `skein/`), stop sending `instructions`; send `P0–P3` as `input[0]` (`role="developer"`) and split `P4` into `input[1]` (`role="user"`) `input_text` blocks at completed-turn boundaries (verifying `"".join(blocks) == moving_half`). When enabled (`OPENAI_CACHE_MARKERS=auto|on|off`, `auto` -> `gpt-6*`/`gpt-5.6*`; `OPENAI_CACHE_TTL=30m|12h`, default `30m`), send `prompt_cache_options` and place `prompt_cache_breakpoint` on the developer block and the last two completed turns only (never on the live tail or tool replay items), while keeping `prompt_cache_key`. Keep SkeinLite optimized for OpenAI; other providers or OpenRouter get their own `NarratorSeat` adapter files with provider-specific caching rules.
+- **Consequence:** Maximizes OpenAI prompt-cache hit stability across consecutive turns and tool loops while preserving a clean provider seam at `NarratorSeat`.
+
+---
+
+## ADR-021 — Ledger-Only Lists (Remove `pa_notes` Projection Table) & `skein: notes`
+- **Date:** 2026-11-26
+- **Status:** `Achieved` (supersedes `pa_notes` projection in ADR-002)
+- **Context:** Maintaining a separate `pa_notes` SQLite projection table required startup rebuilds, post-commit syncs, and schema migrations that risked disagreeing with the ledger.
+- **Decision:** Delete all `pa_notes` table creation, sync, and direct-SQLite note functions from `skein/tools/notes.py` and startup/commit hooks (without dropping tables in existing DBs); replay lists strictly from ledger `tool_call`/`notes_import` events into `SessionState.notes` with the in-turn `InMemoryNotesStore` overlay; add local zero-cost command `skein: notes`.
+- **Consequence:** Lists have one single source of truth (the ledger), fresh DBs never create `pa_notes`, and `skein: notes` displays every saved list instantly with zero model calls.
+
+---
+
+## ADR-022 — Conversational Retry by Deterministic YES Word List (No Buttons)
+- **Date:** 2026-11-26
+- **Status:** `Achieved` (updates ADR-007)
+- **Context:** Technical error banners and extra UI retry buttons broke the calm conversational feel of the chat and duplicated logic with `message_id` deduplication.
+- **Decision:** Serve `ui.retry_offer` from `GET /api/auth-config` (cached in `localStorage` with an offline fallback). On network or `500/502/503/504` errors, `web/index.html` retains `pending = {text, message_id}` and shows `retry_offer` as an assistant bubble (re-shown after history reload while `pending` exists). Replying with a normalized YES word resends `pending.text` with `pending.message_id` without sending the yes word to the server; any other input or `400`/`409` clears `pending`.
+- **Consequence:** Failed sends recover naturally in conversation with zero extra buttons and zero risk of double-billing when combined with server-side `message_id` deduplication.
+
+---
+
+## ADR-023 — Lock-Free History Reads & Request-Scoped Seat Errors
+- **Date:** 2026-11-26
+- **Status:** `Achieved`
+- **Context:** Acquiring `turn_lock` in `GET /api/history` stalled history loads whenever a slow model turn was in flight, and reading `seat.last_error` after releasing `turn_lock` risked cross-request error leakage.
+- **Decision:** Remove `turn_lock` from `GET /api/history` (relying on SQLite WAL snapshot consistency), and capture `seat.last_error` into a local variable inside `turn_lock` immediately after `engine.run_turn`.
+- **Consequence:** Opening or refreshing the app never blocks behind an active turn, and any seat error belongs strictly to its own HTTP response.
+
+---
+
+## ADR-024 — Defer Ledger-Check Efficiency to a Future SkeinCore ADR
+- **Date:** 2026-11-26
+- **Status:** `Active`
+- **Context:** Full-chain verification (`verify_chain`) on every replay is linear in session length, which is fast for single-household SQLite ledgers (hundreds to low thousands of turns) but could eventually become noticeable at much larger scale.
+- **Decision:** Defer incremental/checkpointed ledger verification to a future SkeinCore ADR. Do not introduce a heavier database engine, background indexer, or secondary cache table in SkeinLite just for speed.
+- **Consequence:** SkeinLite stays simple, single-file SQLite, and fully verified on every replay until real measured latency justifies a SkeinCore design.

@@ -7,7 +7,7 @@ Run with:
 Expects `OPENAI_API_KEY` in a local `.env` file or the environment (and
 optionally `OPENAI_MODEL`, defaulting to `gpt-6.1-terra`, and
 `OPENAI_SERVICE_TIER`, defaulting to `default`). Stores stateful
-conversation history in a local append-only SQLite ledger (`pa_chat.sqlite3`).
+conversation history in a local append-only SQLite ledger (`pa_dev.sqlite3`).
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ from skein import (
 )
 
 DEFAULT_CARTRIDGE = REPO_ROOT / "cartridges" / "pa_v1" / "blueprint.xml"
-DEFAULT_DB = REPO_ROOT / "pa_chat.sqlite3"
+DEFAULT_DB = REPO_ROOT / "pa_dev.sqlite3"
 DEFAULT_ENV = REPO_ROOT / ".env"
 DEFAULT_SESSION = "sess_local_pa_default"
 
@@ -112,11 +112,11 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.debug:
             print(
-                f"Skein PA ready | model={seat.model} | session={session_id} "
+                f"Skein PA ready | db={args.db} | model={seat.model} | session={session_id} "
                 f"| prior_turns={existing_state.turns}"
             )
         else:
-            print("PA ready. Type /quit to exit.")
+            print(f"PA ready (db: {args.db}). Type /quit to exit.")
         print()
 
         prev_frozen_fps = (
