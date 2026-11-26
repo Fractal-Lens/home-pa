@@ -1,0 +1,526 @@
+"""Minimal web chat server for the Skein flat PA harness.
+
+Run locally with:
+    py app.py
+
+Opens at http://localhost:8000 and shares the exact same `SkeinEngine`,
+`cartridges/pa_v1/blueprint.xml`, `adapters/openai_seat.py`, and
+`pa_chat.sqlite3` database as `py chat.py`.
+
+Security controls (Promise P5):
+- Enforces allowed `Host` headers (loopback by default + `ALLOWED_HOSTS` config).
+- Enforces `Content-Type: application/json` on `POST /api/chat`.
+- Supports Firebase "Sign in with Google" with a config-driven `ALLOWED_EMAILS`
+  household allow-list; refuses to bind non-loopback public interfaces without auth.
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections.abc import Iterable
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import sys
+import threading
+import traceback
+from typing import Any
+from urllib.parse import parse_qs, urlsplit
+
+REPO_ROOT = Path(__file__).resolve().parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from adapters.env import load_dotenv
+from adapters.firebase_auth import (
+    FirebaseAuthGuard,
+    parse_allowed_hosts,
+)
+from adapters.openai_seat import DEFAULT_MODEL, OpenAINarratorSeat
+from skein import (
+    CommandContext,
+    CommandRegistry,
+    NarratorSeat,
+    SQLiteLedger,
+    SkeinEngine,
+    SkeinIntegrityError,
+    ToolRegistry,
+    build_default_registry,
+    build_default_tool_registry,
+    load_cartridge,
+)
+
+DEFAULT_CARTRIDGE = REPO_ROOT / "cartridges" / "pa_v1" / "blueprint.xml"
+DEFAULT_DB = REPO_ROOT / "pa_chat.sqlite3"
+DEFAULT_ENV = REPO_ROOT / ".env"
+DEFAULT_SESSION = "sess_local_pa_default"
+WEB_DIR = REPO_ROOT / "web"
+WEB_INDEX = WEB_DIR / "index.html"
+WEB_MANIFEST = WEB_DIR / "manifest.webmanifest"
+WEB_SW = WEB_DIR / "sw.js"
+WEB_ICONS_DIR = WEB_DIR / "icons"
+_ALLOWED_ICONS = frozenset({"icon-192.png", "icon-512.png", "icon-512-maskable.png"})
+DEFAULT_HISTORY_LIMIT = 50
+MAX_HISTORY_LIMIT = 200
+
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+MAX_REQUEST_BODY_BYTES = 32_768  # Allows a full 16 KB message plus JSON envelope/escaping.
+_FRIENDLY_INTEGRITY_ERROR = (
+    "The assistant stopped this message for a safety check. "
+    "Ask whoever runs it to look at the server."
+)
+_DEFAULT_RETRY_OFFER = "Hmm, that one didn't make it through. Want me to try again?"
+
+
+def _extract_hostname(host_header: str | None) -> str:
+    """Extract lowercase hostname from an HTTP Host header (stripping port)."""
+    raw = (host_header or "").strip().lower()
+    if not raw:
+        return ""
+    if raw.startswith("["):
+        end = raw.find("]")
+        if end == -1:
+            return ""
+        return raw[1:end].strip()
+    if ":" in raw:
+        return raw.rsplit(":", 1)[0].strip().rstrip(".")
+    return raw.rstrip(".")
+
+
+def _read_history(db_path: Path, cartridge_path: Path, session_id: str) -> list[dict[str, str]]:
+    ledger = SQLiteLedger(db_path)
+    try:
+        engine = SkeinEngine(load_cartridge(cartridge_path), ledger)
+        entries, _ = engine.replay_state(session_id)
+        messages: list[dict[str, str]] = []
+        for entry in entries:
+            if entry.event_type != "turn_committed":
+                continue
+            user_text = str(entry.payload.get("player_input", "")).strip()
+            assistant_text = str(entry.payload.get("emission", "")).strip()
+            if user_text:
+                messages.append({"role": "user", "text": user_text})
+            if assistant_text:
+                messages.append({"role": "assistant", "text": assistant_text})
+        return messages
+    finally:
+        ledger.close()
+
+
+def create_server(
+    *,
+    host: str = "127.0.0.1",
+    port: int = 8000,
+    db_path: Path = DEFAULT_DB,
+    session_id: str = DEFAULT_SESSION,
+    cartridge_path: Path = DEFAULT_CARTRIDGE,
+    narrator_seat: NarratorSeat | None = None,
+    command_registry: CommandRegistry | None = None,
+    tool_registry: ToolRegistry | None = None,
+    auth_guard: FirebaseAuthGuard | None = None,
+    allowed_hosts: Iterable[str] | None = None,
+    require_auth: bool = False,
+) -> ThreadingHTTPServer:
+    """Create a thread-safe HTTP server wired to SkeinEngine, SQLite, and optional Firebase Auth."""
+    bind_host = host.strip().lower()
+    is_loopback = bind_host in _LOOPBACK_HOSTS
+
+    configured_hosts = (
+        parse_allowed_hosts(allowed_hosts)
+        if allowed_hosts is not None
+        else parse_allowed_hosts(os.environ.get("ALLOWED_HOSTS"))
+    )
+
+    guard = auth_guard if auth_guard is not None else FirebaseAuthGuard.from_env()
+    if (require_auth or not is_loopback or bool(configured_hosts)) and (
+        guard is None or not guard.allowed_emails
+    ):
+        raise ValueError(
+            "Refusing to start without Firebase auth allow-list when --require-auth, "
+            "a non-loopback bind host, or ALLOWED_HOSTS is configured "
+            "(configure ALLOWED_EMAILS in .env or environment)."
+        )
+
+    permitted_hosts = _LOOPBACK_HOSTS | configured_hosts
+    if bind_host and bind_host != "0.0.0.0":
+        permitted_hosts = permitted_hosts | {bind_host}
+
+    cartridge = load_cartridge(cartridge_path)
+
+    # Promise P14: verify cartridge & kernel versions against the configured session
+    # before serving requests.
+    startup_ledger = SQLiteLedger(db_path)
+    try:
+        startup_engine = SkeinEngine(cartridge, startup_ledger)
+        try:
+            startup_engine.ensure_startup_releases(session_id)
+        except SkeinIntegrityError:
+            # Ledger corruption/tamper is surfaced cleanly on HTTP requests (Promise P7).
+            pass
+    finally:
+        startup_ledger.close()
+
+    tools = (
+        tool_registry
+        if tool_registry is not None
+        else build_default_tool_registry(
+            db_path=db_path,
+            default_timezone=cartridge.timezone_name,
+            session_id=session_id,
+        )
+    )
+    seat = (
+        narrator_seat
+        if narrator_seat is not None
+        else OpenAINarratorSeat(allow_untagged_fallback=True, tool_registry=tools)
+    )
+    commands = command_registry if command_registry is not None else build_default_registry()
+    html_bytes = WEB_INDEX.read_bytes()
+    manifest_bytes = WEB_MANIFEST.read_bytes()
+    sw_bytes = WEB_SW.read_bytes()
+    icon_bytes_map: dict[str, bytes] = {
+        icon_name: (WEB_ICONS_DIR / icon_name).read_bytes()
+        for icon_name in _ALLOWED_ICONS
+    }
+    turn_lock = threading.Lock()
+
+    class ChatHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+            # Keep terminal output quiet during normal chatting.
+            return
+
+        def _send_json(self, status: int, payload: dict[str, Any]) -> None:
+            body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            req_path = urlsplit(self.path).path
+            if req_path.startswith("/api/"):
+                self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _send_bytes(
+            self,
+            status: int,
+            content_type: str,
+            body: bytes,
+            *,
+            cache_control: str | None = None,
+        ) -> None:
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            if cache_control:
+                self.send_header("Cache-Control", cache_control)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _check_host(self) -> bool:
+            req_host = _extract_hostname(self.headers.get("Host"))
+            if not req_host or req_host not in permitted_hosts:
+                self._send_json(HTTPStatus.FORBIDDEN, {"error": "Forbidden host header."})
+                return False
+            return True
+
+        def _check_origin(self) -> bool:
+            raw_origin = self.headers.get("Origin")
+            if raw_origin is None:
+                return True
+            parsed_origin = urlsplit(raw_origin.strip())
+            scheme = parsed_origin.scheme.lower()
+            origin_host = (parsed_origin.hostname or "").strip().lower().rstrip(".")
+            if scheme not in ("http", "https") or not origin_host or origin_host not in permitted_hosts:
+                self._send_json(HTTPStatus.FORBIDDEN, {"error": "Forbidden origin header."})
+                return False
+            return True
+
+        def _check_auth(self) -> bool:
+            if guard is None:
+                return True
+            result = guard.authenticate(self.headers.get("Authorization"))
+            if not result.ok:
+                self._send_json(result.status, {"error": result.error})
+                return False
+            return True
+
+        def _handle_unexpected_error(self) -> None:
+            traceback.print_exc(file=sys.stderr)
+            try:
+                self._send_json(
+                    HTTPStatus.INTERNAL_SERVER_ERROR,
+                    {"error": "Something went wrong on the server."},
+                )
+            except OSError:
+                pass
+
+        def do_GET(self) -> None:  # noqa: N802
+            try:
+                self._handle_get()
+            except Exception:
+                self._handle_unexpected_error()
+
+        def _handle_get(self) -> None:
+            if not self._check_host() or not self._check_origin():
+                return
+
+            parsed = urlsplit(self.path)
+            path = parsed.path
+            if path in ("/", "/index.html"):
+                self._send_bytes(HTTPStatus.OK, "text/html; charset=utf-8", html_bytes)
+                return
+
+            if path == "/manifest.webmanifest":
+                self._send_bytes(
+                    HTTPStatus.OK,
+                    "application/manifest+json; charset=utf-8",
+                    manifest_bytes,
+                )
+                return
+
+            if path == "/sw.js":
+                self._send_bytes(
+                    HTTPStatus.OK,
+                    "text/javascript; charset=utf-8",
+                    sw_bytes,
+                    cache_control="no-cache",
+                )
+                return
+
+            if path.startswith("/icons/"):
+                icon_name = path[len("/icons/") :]
+                if (
+                    "/" in icon_name
+                    or "\\" in icon_name
+                    or ".." in icon_name
+                    or icon_name not in icon_bytes_map
+                ):
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
+                    return
+                self._send_bytes(HTTPStatus.OK, "image/png", icon_bytes_map[icon_name])
+                return
+
+            if path == "/api/auth-config":
+                payload: dict[str, Any] = {
+                    "auth_required": guard is not None,
+                    "firebase": guard.web_config.to_public_dict() if guard is not None else {},
+                    "ui": {
+                        "retry_offer": cartridge.authored_lines.get(
+                            "retry_offer",
+                            _DEFAULT_RETRY_OFFER,
+                        ),
+                    },
+                }
+                self._send_json(HTTPStatus.OK, payload)
+                return
+
+            if path == "/api/history":
+                if not self._check_auth():
+                    return
+                limit = DEFAULT_HISTORY_LIMIT
+                qs = parse_qs(parsed.query)
+                if "limit" in qs and qs["limit"]:
+                    try:
+                        req_limit = int(qs["limit"][0])
+                    except ValueError:
+                        self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid limit parameter"})
+                        return
+                    if req_limit <= 0:
+                        self._send_json(HTTPStatus.BAD_REQUEST, {"error": "limit must be positive"})
+                        return
+                    limit = min(req_limit, MAX_HISTORY_LIMIT)
+                try:
+                    all_messages = _read_history(db_path, cartridge_path, session_id)
+                except SkeinIntegrityError as exc:
+                    print(f"[integrity error] {exc}", file=sys.stderr)
+                    self._send_json(HTTPStatus.CONFLICT, {"error": _FRIENDLY_INTEGRITY_ERROR})
+                    return
+                total = len(all_messages)
+                self._send_json(
+                    HTTPStatus.OK,
+                    {"messages": all_messages[-limit:], "total": total},
+                )
+                return
+
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
+
+        def do_POST(self) -> None:  # noqa: N802
+            try:
+                self._handle_post()
+            except Exception:
+                self._handle_unexpected_error()
+
+        def _handle_post(self) -> None:
+            if not self._check_host() or not self._check_origin():
+                return
+
+            path = self.path.split("?", 1)[0]
+            if path != "/api/chat":
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
+                return
+
+            if not self._check_auth():
+                return
+
+            content_type = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+            if content_type != "application/json":
+                self._send_json(
+                    HTTPStatus.UNSUPPORTED_MEDIA_TYPE,
+                    {"error": "Content-Type must be application/json."},
+                )
+                return
+
+            try:
+                content_length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid Content-Length"})
+                return
+
+            if content_length <= 0 or content_length > MAX_REQUEST_BODY_BYTES:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid request size"})
+                return
+
+            try:
+                raw_body = self.rfile.read(content_length)
+                data = json.loads(raw_body.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid JSON body"})
+                return
+
+            if not isinstance(data, dict) or not isinstance(data.get("message"), str):
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Expected JSON {\"message\": \"...\"}"})
+                return
+
+            user_message = data["message"]
+            raw_msg_id = data.get("message_id")
+            if raw_msg_id is not None:
+                if not isinstance(raw_msg_id, str) or len(raw_msg_id.strip()) > 128:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid message_id"})
+                    return
+                clean_msg_id = raw_msg_id.strip() or None
+            else:
+                clean_msg_id = None
+
+            api_error: str | None = None
+            try:
+                with turn_lock:
+                    ledger = SQLiteLedger(db_path)
+                    try:
+                        engine = SkeinEngine(
+                            cartridge,
+                            ledger,
+                            narrator_seat=seat,
+                            tool_registry=tools,
+                        )
+                        cmd_result = commands.dispatch(
+                            user_message,
+                            CommandContext(engine=engine, session_id=session_id, seat=seat),
+                        )
+                        if cmd_result is not None:
+                            self._send_json(HTTPStatus.OK, {"reply": cmd_result.output})
+                            return
+
+                        if clean_msg_id is not None:
+                            outcome = engine.run_turn(
+                                session_id,
+                                user_message,
+                                message_id=clean_msg_id,
+                            )
+                        else:
+                            outcome = engine.run_turn(session_id, user_message)
+                        api_error = getattr(seat, "last_error", None)
+                    finally:
+                        ledger.close()
+            except SkeinIntegrityError as exc:
+                print(f"[integrity error] {exc}", file=sys.stderr)
+                self._send_json(HTTPStatus.CONFLICT, {"error": _FRIENDLY_INTEGRITY_ERROR})
+                return
+
+            if outcome.verdict == "ingress_error":
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": outcome.emission})
+                return
+
+            if outcome.verdict == "model_error":
+                self._send_json(HTTPStatus.BAD_GATEWAY, {"error": outcome.emission})
+                return
+
+            response_body: dict[str, Any] = {"reply": outcome.emission}
+            if api_error:
+                response_body["error"] = api_error
+            self._send_json(HTTPStatus.OK, response_body)
+
+    return ThreadingHTTPServer((host, port), ChatHandler)
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Skein flat PA local web chat")
+    parser.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
+    parser.add_argument("--port", type=int, default=8000, help="Bind port (default: 8000)")
+    parser.add_argument(
+        "--model",
+        default=None,
+        help=f"OpenAI model name (overrides OPENAI_MODEL; default: {DEFAULT_MODEL})",
+    )
+    parser.add_argument(
+        "--session",
+        default=DEFAULT_SESSION,
+        help=f"Opaque ledger session ID (default: {DEFAULT_SESSION})",
+    )
+    parser.add_argument(
+        "--db",
+        type=Path,
+        default=DEFAULT_DB,
+        help=f"Path to SQLite ledger file (default: {DEFAULT_DB.name})",
+    )
+    parser.add_argument(
+        "--require-auth",
+        action="store_true",
+        help="Refuse to start unless Firebase authentication (ALLOWED_EMAILS) is configured",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    load_dotenv(DEFAULT_ENV)
+    args = parse_args(argv)
+    cartridge = load_cartridge(DEFAULT_CARTRIDGE)
+    tools = build_default_tool_registry(
+        db_path=args.db,
+        default_timezone=cartridge.timezone_name,
+        session_id=args.session,
+    )
+    try:
+        seat = OpenAINarratorSeat(
+            model=args.model,
+            allow_untagged_fallback=True,
+            tool_registry=tools,
+        )
+        server = create_server(
+            host=args.host,
+            port=args.port,
+            db_path=args.db,
+            session_id=args.session,
+            narrator_seat=seat,
+            tool_registry=tools,
+            require_auth=args.require_auth,
+        )
+    except (RuntimeError, ValueError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    url = f"http://localhost:{args.port}" if args.host in ("127.0.0.1", "localhost") else f"http://{args.host}:{args.port}"
+    print(f"Personal Assistant web chat running at {url}")
+    print("Press Ctrl+C to stop.")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nStopped.")
+    finally:
+        server.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
