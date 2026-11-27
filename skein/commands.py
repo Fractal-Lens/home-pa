@@ -7,7 +7,7 @@ ledger write. Unknown commands return a short local reply and never reach the mo
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 import re
@@ -131,17 +131,27 @@ def diagnostic_handler(ctx: CommandContext) -> str:
     lines.append(f"  P0-P3 Total   : ~{frozen_tok_total} tok ({frozen_bytes_total} B)")
     lines.append(f"  P4 (Moving)   : ~{p4_tok} tok ({p4_bytes} B)")
 
-    last_usage = getattr(seat, "last_usage", None) if seat is not None else None
-    if last_usage is not None:
-        cache_write = int(getattr(last_usage, "cache_write_tokens", 0))
+    last_usage_block: Mapping[str, Any] | None = None
+    for entry in reversed(ctx.engine.ledger.read_all(ctx.session_id)):
+        if entry.event_type == "turn_committed":
+            raw_usage = entry.payload.get("usage")
+            if isinstance(raw_usage, Mapping):
+                last_usage_block = raw_usage
+            break
+
+    if last_usage_block is not None:
+        in_tok = int(last_usage_block.get("input_tokens") or 0)
+        cached_tok = int(last_usage_block.get("cached_tokens") or 0)
+        cache_write = int(last_usage_block.get("cache_write_tokens") or 0)
+        out_tok = int(last_usage_block.get("output_tokens") or 0)
         lines.append(
             "Last OpenAI Usage: "
-            f"input={last_usage.input_tokens} "
-            f"(cached={last_usage.cached_tokens}, cache_write={cache_write}) | "
-            f"output={last_usage.output_tokens}"
+            f"input={in_tok} "
+            f"(cached={cached_tok}, cache_write={cache_write}) | "
+            f"output={out_tok}"
         )
     else:
-        lines.append("Last OpenAI Usage: none yet in this process")
+        lines.append("Last OpenAI Usage: none yet")
 
     return "\n".join(lines)
 

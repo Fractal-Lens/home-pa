@@ -8,7 +8,7 @@ Deterministic stateful harness surrounding language models: **the model proposes
 * **Sovereign Event Log & Removable Raw Pile:** Append-only SHA-256 hash-chained SQLite ledger (`sha256:ledger-v1`) enforced by SQLite triggers and atomic `append_batch` transactions. Because the chain uses unkeyed SHA-256 (no HMAC key or external head anchor), hash verification catches accidental corruption and broken links—not full chain recomputation or tail truncation by someone with direct database access. User messages, replies, and tool payloads live in the content-addressed `raw_pile` table referenced via `{"$raw": "sha256:raw-v1:<hex>"}` so individual turns can be erased with `forget.py` without breaking the chain.
 * **OpenAI Packaging & Multi-User Auth:** SkeinLite is optimized for OpenAI (`adapters/openai_seat.py` sends `P0–P3` in a `developer` message, splits `P4` at turn boundaries, and places explicit cache breakpoints when supported); other providers or OpenRouter belong in separate `NarratorSeat` adapter files. When authentication is enabled, each signed-in user gets their own private thread and lists derived via HMAC-SHA256 from their account ID, synced across devices.
 
-See [PROMISES.md](PROMISES.md) for the full `P1–P35` promise index and guarding tests, and [DECISIONS.md](DECISIONS.md) for the append-only architectural decision ledger.
+See [PROMISES.md](PROMISES.md) for the full `P1–P36` promise index and guarding tests, and [DECISIONS.md](DECISIONS.md) for the append-only architectural decision ledger.
 
 ## Running Locally
 
@@ -48,7 +48,7 @@ Configure via `.env` (loaded automatically on startup) or environment variables.
 | `SESSION_SECRET` | `<long-random-secret>` | Yes when auth is on | Secret key for HMAC-SHA256 per-user session IDs. Refuses startup if missing when auth is enabled. |
 | `AUTH_PROVIDER` | `firebase` | No | Pluggable auth provider (`firebase` default; `internet_identity` placeholder refuses startup as not implemented yet). |
 | `FIREBASE_WEB_API_KEY` | `<firebase-web-api-key>` | Yes for Firebase auth | Public Firebase Web API key used by the browser SDK and stdlib token lookup. |
-| `FIREBASE_AUTH_DOMAIN` | `<project>.firebaseapp.com` or `<your-domain>` | Yes for Firebase auth | Auth domain served by `/api/auth-config` (set to `<your-domain>` for iPhone redirect sign-in). |
+| `FIREBASE_AUTH_DOMAIN` | `<project>.firebaseapp.com` (default) or `<your-domain>` | No (defaults to `<project>.firebaseapp.com`) | Auth domain served by `/api/auth-config`; defaults to `<project>.firebaseapp.com` unless you use a custom domain (`<your-domain>` for iPhone redirect sign-in). |
 | `FIREBASE_PROJECT_ID` | `<project>` | Yes for Firebase auth | Firebase project ID for token verification and Web SDK init. |
 | `FIREBASE_APP_ID` | `<firebase-app-id>` | Recommended for Firebase auth | Firebase Web App ID passed to the browser SDK. |
 
@@ -57,6 +57,8 @@ Configure via `.env` (loaded automatically on startup) or environment variables.
 > - **Never change `SESSION_SECRET` once set in production.** Changing it changes every user's derived HMAC session ID (`sess_u_...`), which orphans everyone's existing history and lists.
 
 ## Maintenance CLIs
+
+When authentication is on, send `skein: diagnostic` in chat to find your per-user `sess_u_...` session ID for `usage_report.py` and `forget.py`.
 
 ### Daily Token Usage & Estimated Cost (`usage_report.py`)
 
@@ -84,7 +86,7 @@ python forget.py --db pa_chat.sqlite3 --session <session-id> --turn 3
 python forget.py --db pa_chat.sqlite3 --session <session-id> --turn 3 --yes
 ```
 
-Because `raw_pile` is content-addressed, identical text is stored once—removing a fingerprint removes every copy referencing that same text.
+Because `raw_pile` is content-addressed, identical text is stored once—forgetting a turn appends a `raw_removed` tombstone for that turn's entries, and the shared `raw_pile` row is only deleted once no other live entry in any session still references it.
 
 ## Home-Screen Sign-In (iPhone / PWA)
 

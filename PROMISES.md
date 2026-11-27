@@ -1,4 +1,4 @@
-# Promise Index (P1–P35)
+# Promise Index (P1–P36)
 
 Every behavioral promise in SkeinLite is guarded by a real automated test in [`tests/test_promises.py`](tests/test_promises.py).
 
@@ -39,3 +39,4 @@ Every behavioral promise in SkeinLite is guarded by a real automated test in [`t
 | P33 | Failed messages offer conversational yes-to-retry with no buttons, caching `ui.retry_offer` offline and deduplicating resends by `message_id` | `test_p33_yes_to_retry_no_buttons_and_idempotent_resend` |
 | P34 | Auth derives a private HMAC-SHA256 session per signed-in user (requiring `SESSION_SECRET`), isolates threads/lists/commands, and uses `pa_dev.sqlite3` in `chat.py` | `test_p34_per_user_private_sessions_isolation_session_secret_and_chat_dev_db` |
 | P35 | Auth runs behind a plug-in interface (`firebase` + `internet_identity` placeholder) with a SHA-256 `TokenCache`, live `ALLOWED_EMAILS` gate, and standalone redirect sign-in | `test_p35_pluggable_auth_token_cache_and_homescreen_signin` |
+| P36 | Review hardening: dedup resends never show stale errors, `skein: diagnostic` reads caller's own ledger usage, `remove_raw` is reference-counted, startup checks every session, JWT `exp` parses on identity-toolkit fallback, and sign-in/sign-out UI cleans up safely | `test_p36_review_fixes_stale_error_per_user_diag_safe_forget_startup_and_jwt_exp` |

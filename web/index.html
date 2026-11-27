@@ -288,6 +288,7 @@
     let currentUser = null;
     let firebaseAuth = null;
     let pending = null;
+    let authGateError = "";
 
     function getRetryOffer() {
       try {
@@ -508,13 +509,9 @@
             window.matchMedia("(display-mode: standalone)").matches) ||
           navigator.standalone === true;
 
-        try {
-          await authMod.getRedirectResult(firebaseAuth);
-        } catch (err) {
-          showAuthGate(err.message || "Google sign-in failed.");
-        }
-
         googleSigninBtn.addEventListener("click", async () => {
+          authGateError = "";
+          showAuthGate("");
           try {
             if (isStandalone()) {
               await authMod.signInWithRedirect(firebaseAuth, provider);
@@ -522,7 +519,8 @@
               await authMod.signInWithPopup(firebaseAuth, provider);
             }
           } catch (err) {
-            showAuthGate(err.message || "Google sign-in failed.");
+            authGateError = err.message || "Google sign-in failed.";
+            showAuthGate(authGateError);
           }
         });
 
@@ -530,12 +528,22 @@
           if (firebaseAuth) await authMod.signOut(firebaseAuth);
         });
 
+        try {
+          await authMod.getRedirectResult(firebaseAuth);
+        } catch (err) {
+          authGateError = err.message || "Google sign-in failed.";
+          showAuthGate(authGateError);
+        }
+
         authMod.onAuthStateChanged(firebaseAuth, async (user) => {
           currentUser = user;
           if (!user) {
-            showAuthGate("");
+            pending = null;
+            messagesEl.innerHTML = "";
+            showAuthGate(authGateError);
             return;
           }
+          authGateError = "";
           await loadHistory();
         });
       } catch (err) {

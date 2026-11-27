@@ -4357,3 +4357,404 @@ def test_p35_pluggable_auth_token_cache_and_homescreen_signin(
     assert "/__/auth/*" in readme
     assert "<project>.firebaseapp.com" in readme
     assert "authDomain" in readme
+
+
+# ---------------------------------------------------------------------------
+# P36. Review fixes: stale error, per-user diag, safe forget, all-session startup, JWT exp
+# ---------------------------------------------------------------------------
+def test_p36_review_fixes_stale_error_per_user_diag_safe_forget_startup_and_jwt_exp(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import base64
+    import io
+    import forget as forget_cli
+    import adapters.firebase_auth as fb_mod
+    import skein.kernel as kernel_mod
+    from adapters.auth_base import TokenCache
+    from adapters.firebase_auth import (
+        FirebaseAuthProvider,
+        FirebaseWebConfig,
+        TokenVerificationError,
+        derive_user_session_id,
+    )
+    from skein.raw_pile import fingerprint as raw_fingerprint
+
+    monkeypatch.delenv("ALLOWED_EMAILS", raising=False)
+    monkeypatch.delenv("ALLOWED_HOSTS", raising=False)
+    monkeypatch.delenv("AUTH_PROVIDER", raising=False)
+    monkeypatch.delenv("OPENAI_MODEL", raising=False)
+    monkeypatch.delenv("OPENAI_SERVICE_TIER", raising=False)
+
+    # 1. Stale error: dedup resend after another request's model error shows NO error field.
+    class _FlakySeat:
+        def __init__(self) -> None:
+            self.last_error: str | None = None
+            self.calls = 0
+
+        def narrate(self, viewport: Any) -> str:
+            self.calls += 1
+            if self.calls == 1:
+                self.last_error = None
+                return "Saved first reply."
+            if self.calls == 2:
+                self.last_error = "Simulated upstream 503 outage"
+                return ""
+            # Third call succeeds without touching last_error itself; app.py cleared it.
+            return "Fresh third reply."
+
+    stale_db = tmp_path / "p36_stale.sqlite3"
+    flaky_seat = _FlakySeat()
+    stale_srv = web_app.create_server(
+        host="127.0.0.1",
+        port=0,
+        db_path=stale_db,
+        session_id="sess_p36_stale_012345678",
+        cartridge_path=CARTRIDGE_PATH,
+        narrator_seat=flaky_seat,
+    )
+    stale_thread = threading.Thread(target=stale_srv.serve_forever, daemon=True)
+    stale_thread.start()
+    stale_port = stale_srv.server_port
+
+    def _post_local(body_obj: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        conn = http.client.HTTPConnection("127.0.0.1", stale_port, timeout=5)
+        conn.request(
+            "POST",
+            "/api/chat",
+            body=json.dumps(body_obj).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Host": f"127.0.0.1:{stale_port}"},
+        )
+        resp = conn.getresponse()
+        data = json.loads(resp.read().decode("utf-8"))
+        conn.close()
+        return resp.status, data
+
+    try:
+        st1, d1 = _post_local({"message": "Hi once", "message_id": "msg_p36_1"})
+        assert st1 == 200 and d1 == {"reply": "Saved first reply."}
+
+        st2, d2 = _post_local({"message": "Trigger failure", "message_id": "msg_p36_fail"})
+        assert st2 == 502 and "Simulated upstream 503 outage" in d2["error"]
+        assert flaky_seat.last_error == "Simulated upstream 503 outage"
+
+        # Dedup resend of msg_p36_1 must NOT call the model and must NOT leak the stale error!
+        st3, d3 = _post_local({"message": "Hi once", "message_id": "msg_p36_1"})
+        assert st3 == 200
+        assert d3["reply"] == "Saved first reply."
+        assert "error" not in d3
+        assert flaky_seat.calls == 2
+
+        # Even if seat.last_error were externally dirty, a subsequent turn clears it under turn_lock.
+        flaky_seat.last_error = "Leftover error"
+        st4, d4 = _post_local({"message": "Fresh message", "message_id": "msg_p36_3"})
+        assert st4 == 200 and d4 == {"reply": "Fresh third reply."}
+        assert flaky_seat.calls == 3
+    finally:
+        stale_srv.shutdown()
+        stale_srv.server_close()
+        stale_thread.join(timeout=2)
+
+    # 2. Per-user diagnostic + 3. Safe forget (cross-session AND same-session across two turns).
+    secret = "p36-session-secret-0123456789"
+    monkeypatch.setenv("SESSION_SECRET", secret)
+    monkeypatch.setenv(
+        "ALLOWED_EMAILS",
+        "alice@household.example,bob@household.example,carol@household.example",
+    )
+
+    users_map = {
+        "tok_alice": {"uid": "uid_p36_alice", "email": "alice@household.example", "email_verified": True},
+        "tok_bob": {"uid": "uid_p36_bob", "email": "bob@household.example", "email_verified": True},
+        "tok_carol": {"uid": "uid_p36_carol", "email": "carol@household.example", "email_verified": True},
+    }
+    sid_alice = derive_user_session_id("uid_p36_alice", secret)
+    sid_bob = derive_user_session_id("uid_p36_bob", secret)
+
+    fb_provider = FirebaseAuthProvider(
+        web_config=FirebaseWebConfig(
+            api_key="AIzaFake",
+            auth_domain="demo-proj.firebaseapp.com",
+            project_id="demo-proj",
+        ),
+        token_verifier=lambda tok: users_map[tok] if tok in users_map else (_ for _ in ()).throw(TokenVerificationError("bad")),
+    )
+
+    transport_step = {"n": 0}
+
+    def multi_user_transport(url: str, headers: dict[str, str], payload: dict[str, Any]) -> dict[str, Any]:
+        transport_step["n"] += 1
+        if transport_step["n"] == 1:
+            # Alice's turn 1
+            usage = {
+                "input_tokens": 777,
+                "output_tokens": 22,
+                "input_tokens_details": {"cached_tokens": 333, "cache_write_tokens": 111},
+            }
+        else:
+            # Bob's turn 1 (shared identical reply text too!)
+            usage = {
+                "input_tokens": 999,
+                "output_tokens": 33,
+                "input_tokens_details": {"cached_tokens": 444, "cache_write_tokens": 222},
+            }
+        return {
+            "output": [
+                {
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [{"type": "output_text", "text": "<emission>Shared reply text.</emission>"}],
+                }
+            ],
+            "usage": usage,
+        }
+
+    multi_db = tmp_path / "p36_multi.sqlite3"
+    shared_seat = OpenAINarratorSeat(
+        api_key="sk-test-fake",
+        allow_untagged_fallback=True,
+        transport=multi_user_transport,
+    )
+    multi_srv = web_app.create_server(
+        host="127.0.0.1",
+        port=0,
+        db_path=multi_db,
+        cartridge_path=CARTRIDGE_PATH,
+        narrator_seat=shared_seat,
+        auth_provider=fb_provider,
+        token_cache=TokenCache(),
+    )
+    multi_thread = threading.Thread(target=multi_srv.serve_forever, daemon=True)
+    multi_thread.start()
+    multi_port = multi_srv.server_port
+
+    def _auth_http(method: str, path: str, token: str, payload: dict[str, Any] | None = None) -> tuple[int, dict[str, Any]]:
+        conn = http.client.HTTPConnection("127.0.0.1", multi_port, timeout=5)
+        hdrs = {
+            "Host": f"127.0.0.1:{multi_port}",
+            "Authorization": f"Bearer {token}",
+        }
+        raw: bytes | None = None
+        if payload is not None:
+            hdrs["Content-Type"] = "application/json"
+            raw = json.dumps(payload).encode("utf-8")
+        conn.request(method, path, body=raw, headers=hdrs)
+        resp = conn.getresponse()
+        data = json.loads(resp.read().decode("utf-8"))
+        conn.close()
+        return resp.status, data
+
+    try:
+        # Both Alice and Bob say the exact same phrase -> shared raw_pile rows.
+        st_a1, _ = _auth_http("POST", "/api/chat", "tok_alice", {"message": "Shared secret phrase"})
+        st_b1, _ = _auth_http("POST", "/api/chat", "tok_bob", {"message": "Shared secret phrase"})
+        assert st_a1 == 200 and st_b1 == 200
+
+        # shared_seat.last_usage now holds Bob's (999/444/222/33), NOT Alice's!
+        # Each user's `skein: diagnostic` must still show ONLY their own latest ledger usage.
+        st_da, diag_a = _auth_http("POST", "/api/chat", "tok_alice", {"message": "skein: diagnostic"})
+        st_db, diag_b = _auth_http("POST", "/api/chat", "tok_bob", {"message": "skein: diagnostic"})
+        st_dc, diag_c = _auth_http("POST", "/api/chat", "tok_carol", {"message": "skein: diagnostic"})
+        assert st_da == 200 and "input=777 (cached=333, cache_write=111) | output=22" in diag_a["reply"]
+        assert "999" not in diag_a["reply"] and "222" not in diag_a["reply"]
+        assert st_db == 200 and "input=999 (cached=444, cache_write=222) | output=33" in diag_b["reply"]
+        assert "777" not in diag_b["reply"] and "111" not in diag_b["reply"]
+        assert st_dc == 200 and "Last OpenAI Usage: none yet" in diag_c["reply"]
+        assert "777" not in diag_c["reply"] and "999" not in diag_c["reply"]
+
+        # Safe forget across sessions: forgetting Bob's turn leaves Alice's text and raw_pile row intact!
+        rc_b = forget_cli.main(["--db", str(multi_db), "--session", sid_bob, "--turn", "1", "--yes"])
+        assert rc_b == 0
+
+        st_hb, hist_b = _auth_http("GET", "/api/history", "tok_bob")
+        st_ha, hist_a = _auth_http("GET", "/api/history", "tok_alice")
+        assert st_hb == 200 and hist_b["messages"] == [
+            {"role": "user", "text": "[removed]"},
+            {"role": "assistant", "text": "[removed]"},
+        ]
+        assert st_ha == 200 and hist_a["messages"] == [
+            {"role": "user", "text": "Shared secret phrase"},
+            {"role": "assistant", "text": "Shared reply text."},
+        ]
+
+        fp_in = raw_fingerprint("Shared secret phrase")
+        fp_out = raw_fingerprint("Shared reply text.")
+        chk_l = SQLiteLedger(multi_db)
+        try:
+            verify_chain(chk_l.read_all(sid_alice))
+            verify_chain(chk_l.read_all(sid_bob))
+            # raw_pile rows STILL exist because Alice still references them.
+            assert set(chk_l.read_raw([fp_in, fp_out]).keys()) == {fp_in, fp_out}
+        finally:
+            chk_l.close()
+
+        # Once Alice also forgets her turn, zero live refs remain -> raw_pile rows are deleted!
+        rc_a = forget_cli.main(["--db", str(multi_db), "--session", sid_alice, "--turn", "1", "--yes"])
+        assert rc_a == 0
+        chk_l2 = SQLiteLedger(multi_db)
+        try:
+            verify_chain(chk_l2.read_all(sid_alice))
+            verify_chain(chk_l2.read_all(sid_bob))
+            assert chk_l2.read_raw([fp_in, fp_out]) == {}
+        finally:
+            chk_l2.close()
+    finally:
+        multi_srv.shutdown()
+        multi_srv.server_close()
+        multi_thread.join(timeout=2)
+
+    # 3b. Safe forget within ONE session across two identical turns.
+    same_db = tmp_path / "p36_same_sess.sqlite3"
+    sid_same = "sess_p36_same_0123456789"
+    same_ledger = SQLiteLedger(same_db)
+    try:
+        same_eng = SkeinEngine(load_cartridge(CARTRIDGE_PATH), same_ledger)
+        same_eng.run_turn(sid_same, "Repeated phrase", now_utc=FIXED_UTC)
+        same_eng.run_turn(sid_same, "Repeated phrase", now_utc=FIXED_UTC)
+    finally:
+        same_ledger.close()
+
+    fp_rep = raw_fingerprint("Repeated phrase")
+    assert forget_cli.main(["--db", str(same_db), "--session", sid_same, "--turn", "1", "--yes"]) == 0
+    same_check1 = SQLiteLedger(same_db)
+    try:
+        verify_chain(same_check1.read_all(sid_same))
+        # Turn 2 still references fp_rep so raw_pile keeps it, while Turn 1 hydrates to "[removed]".
+        assert fp_rep in same_check1.read_raw([fp_rep])
+        _, st_after_1 = SkeinEngine(load_cartridge(CARTRIDGE_PATH), same_check1).replay_state(sid_same)
+        assert st_after_1.recent_history[0].player_input == "[removed]"
+        assert st_after_1.recent_history[1].player_input == "Repeated phrase"
+    finally:
+        same_check1.close()
+
+    assert forget_cli.main(["--db", str(same_db), "--session", sid_same, "--turn", "2", "--yes"]) == 0
+    same_check2 = SQLiteLedger(same_db)
+    try:
+        verify_chain(same_check2.read_all(sid_same))
+        assert same_check2.read_raw([fp_rep]) == {}
+        _, st_after_2 = SkeinEngine(load_cartridge(CARTRIDGE_PATH), same_check2).replay_state(sid_same)
+        assert st_after_2.recent_history[0].player_input == "[removed]"
+        assert st_after_2.recent_history[1].player_input == "[removed]"
+    finally:
+        same_check2.close()
+
+    # 4. Startup check for ALL sessions: unbumped cartridge or kernel edit refuses startup
+    #    even when only a per-user `sess_u_...` session exists in the ledger (DEFAULT_SESSION empty).
+    bp_copy = tmp_path / "p36_blueprint.xml"
+    orig_bp_xml = CARTRIDGE_PATH.read_text(encoding="utf-8")
+    bp_copy.write_text(orig_bp_xml, encoding="utf-8")
+
+    startup_db = tmp_path / "p36_startup_auth.sqlite3"
+    seed_l = SQLiteLedger(startup_db)
+    try:
+        SkeinEngine(load_cartridge(bp_copy), seed_l).run_turn(sid_alice, "Hello startup", now_utc=FIXED_UTC)
+        assert seed_l.list_sessions() == [sid_alice]
+    finally:
+        seed_l.close()
+
+    # Edit cartridge WITHOUT bumping version="1.9.0" -> create_server MUST refuse startup!
+    bp_copy.write_text(
+        orig_bp_xml.replace(
+            "Want me to try again?",
+            "Want me to try sending that again?",
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="blueprint.xml changed"):
+        web_app.create_server(
+            host="127.0.0.1",
+            port=0,
+            db_path=startup_db,
+            cartridge_path=bp_copy,
+            auth_provider=fb_provider,
+            token_cache=TokenCache(),
+        )
+
+    # Restore blueprint, now mutate kernel text WITHOUT bumping KERNEL_VERSION -> refuses startup!
+    bp_copy.write_text(orig_bp_xml, encoding="utf-8")
+    orig_build_p0 = kernel_mod.build_p0_kernel
+
+    def _mutated_p0(seat: str = "narrator"):
+        elem = orig_build_p0(seat)
+        elem.attrib["unbumped_probe"] = "1"
+        return elem
+
+    monkeypatch.setattr(kernel_mod, "build_p0_kernel", _mutated_p0)
+    with pytest.raises(ValueError, match="skein/kernel.py changed"):
+        web_app.create_server(
+            host="127.0.0.1",
+            port=0,
+            db_path=startup_db,
+            cartridge_path=bp_copy,
+            auth_provider=fb_provider,
+            token_cache=TokenCache(),
+        )
+    monkeypatch.setattr(kernel_mod, "build_p0_kernel", orig_build_p0)
+
+    # 5. Real 3-part JWT `exp` claim is parsed on the stdlib identity-toolkit fallback path.
+    def _b64url(obj: dict[str, Any]) -> str:
+        raw = json.dumps(obj, separators=(",", ":")).encode("utf-8")
+        return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+    jwt_exp = 1_800_000_000
+    real_jwt = f"{_b64url({'alg': 'RS256', 'typ': 'JWT'})}.{_b64url({'sub': 'uid_jwt_1', 'exp': jwt_exp})}.sig_part"
+
+    class _FakeResp(io.BytesIO):
+        def __enter__(self) -> "_FakeResp":
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            self.close()
+
+    monkeypatch.setattr(fb_mod, "_verify_via_firebase_admin", lambda id_token, project_id="": None)
+    monkeypatch.setattr(
+        fb_mod.urllib.request,
+        "urlopen",
+        lambda req, timeout=15.0: _FakeResp(
+            json.dumps(
+                {
+                    "users": [
+                        {
+                            "localId": "uid_jwt_1",
+                            "email": "alice@household.example",
+                            "emailVerified": True,
+                        }
+                    ]
+                }
+            ).encode("utf-8")
+        ),
+    )
+
+    jwt_clock = {"t": float(jwt_exp - 100)}
+    toolkit_provider = FirebaseAuthProvider(
+        web_config=FirebaseWebConfig(
+            api_key="AIzaFakeKey",
+            auth_domain="demo-proj.firebaseapp.com",
+            project_id="demo-proj",
+        ),
+        clock=lambda: jwt_clock["t"],
+    )
+    ident = toolkit_provider.verify(real_jwt)
+    assert ident.subject_id == "uid_jwt_1"
+    assert ident.email == "alice@household.example"
+    assert ident.email_verified is True
+    assert ident.expires_at == float(jwt_exp)
+
+    jwt_clock["t"] = float(jwt_exp + 1)
+    with pytest.raises(TokenVerificationError, match="expired"):
+        toolkit_provider.verify(real_jwt)
+
+    # 6. Sign-in page listener order, redirect error preservation, sign-out cleanup, and docs.
+    html = (REPO_ROOT / "web" / "index.html").read_text(encoding="utf-8")
+    idx_signin_listener = html.index('googleSigninBtn.addEventListener("click"')
+    idx_signout_listener = html.index('signoutBtn.addEventListener("click"')
+    idx_redirect_result = html.index("getRedirectResult(firebaseAuth)")
+    assert idx_signin_listener < idx_redirect_result
+    assert idx_signout_listener < idx_redirect_result
+    assert "showAuthGate(authGateError);" in html
+    assert 'messagesEl.innerHTML = "";' in html
+    assert "pending = null;" in html
+
+    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    assert "defaults to `<project>.firebaseapp.com`" in readme
+    assert "skein: diagnostic" in readme and "sess_u_" in readme

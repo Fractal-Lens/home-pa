@@ -6,7 +6,9 @@ Usage:
     python forget.py --db pa_chat.sqlite3 --session sess_local_pa_default --turn 3 --yes
 
 Note: Identical text is stored once in raw_pile (content-addressed by SHA-256
-fingerprint), so removing a text removes every copy that references it.
+fingerprint). Removing a turn appends a raw_removed tombstone for its entries;
+the shared raw_pile row is only deleted once every copy referencing it has been
+removed.
 """
 
 from __future__ import annotations
@@ -26,8 +28,10 @@ from skein.ledger import LedgerEntry, SQLiteLedger, verify_chain
 from skein.raw_pile import (
     canonical_raw_json,
     collect_raw_refs,
+    dead_refs_from_entries,
     extract_raw_ref,
     hydrate_entries,
+    is_ref_removed,
     remove_raw,
 )
 
@@ -46,6 +50,7 @@ class _TurnRecord:
 
 @dataclass(frozen=True)
 class _TargetItem:
+    entry_seq: int
     label: str
     fingerprint: str | None
     preview: str
@@ -112,15 +117,18 @@ def _find_matching_turns(turns: Sequence[_TurnRecord], query: str) -> list[_Turn
 def _collect_turn_targets(
     turn: _TurnRecord,
     raw_map: Mapping[str, str],
+    dead_targeted: set[tuple[int, str]],
+    max_session_tomb_seq: Mapping[str, int],
 ) -> list[_TargetItem]:
     targets: list[_TargetItem] = []
 
-    def _add(label: str, stored_val: object, hydrated_val: object) -> None:
+    def _add(entry_seq: int, label: str, stored_val: object, hydrated_val: object) -> None:
         fp = extract_raw_ref(stored_val)
         if fp is None:
             text = hydrated_val if isinstance(hydrated_val, str) else canonical_raw_json(hydrated_val)
             targets.append(
                 _TargetItem(
+                    entry_seq=entry_seq,
                     label=label,
                     fingerprint=None,
                     preview=_preview(text),
@@ -129,10 +137,12 @@ def _collect_turn_targets(
                 )
             )
             return
-        present = fp in raw_map
+        already_dead = is_ref_removed(entry_seq, fp, dead_targeted, max_session_tomb_seq)
+        present = (not already_dead) and (fp in raw_map)
         preview = _preview(raw_map[fp]) if present else "[already removed]"
         targets.append(
             _TargetItem(
+                entry_seq=entry_seq,
                 label=label,
                 fingerprint=fp,
                 preview=preview,
@@ -142,11 +152,13 @@ def _collect_turn_targets(
         )
 
     _add(
+        turn.commit_stored.seq,
         f"turn {turn.turn} input",
         turn.commit_stored.payload.get("player_input"),
         turn.commit_hydrated.payload.get("player_input", ""),
     )
     _add(
+        turn.commit_stored.seq,
         f"turn {turn.turn} reply",
         turn.commit_stored.payload.get("emission"),
         turn.commit_hydrated.payload.get("emission", ""),
@@ -154,11 +166,13 @@ def _collect_turn_targets(
     for idx, (tc_stored, tc_hydrated) in enumerate(turn.tool_calls, start=1):
         tool_name = str(tc_stored.payload.get("name", "tool"))
         _add(
+            tc_stored.seq,
             f"turn {turn.turn} tool[{idx}] {tool_name} inputs",
             tc_stored.payload.get("inputs"),
             tc_hydrated.payload.get("inputs", ""),
         )
         _add(
+            tc_stored.seq,
             f"turn {turn.turn} tool[{idx}] {tool_name} result",
             tc_stored.payload.get("result"),
             tc_hydrated.payload.get("result", ""),
@@ -174,8 +188,8 @@ def build_parser() -> argparse.ArgumentParser:
             "without breaking the append-only ledger hash chain."
         ),
         epilog=(
-            "Note: Identical text is stored once in raw_pile (content-addressed by SHA-256), "
-            "so removing a text removes every copy that references the same text."
+            "Note: Identical text is stored once in raw_pile (content-addressed by SHA-256); "
+            "the shared row is only deleted once every copy referencing it has been removed."
         ),
     )
     parser.add_argument(
@@ -203,7 +217,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help=(
             "Remove turn N's input, reply, and tool-call texts (dry run unless --yes is given). "
-            "Identical text is stored once, so removing it removes every copy."
+            "Identical text is stored once and is deleted from raw_pile once every copy is removed."
         ),
     )
     parser.add_argument(
@@ -267,22 +281,27 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     target_turn = turns[turn_num - 1]
-    targets = _collect_turn_targets(target_turn, raw_map)
+    dead_targeted, max_session_tomb_seq = dead_refs_from_entries(stored)
+    targets = _collect_turn_targets(target_turn, raw_map, dead_targeted, max_session_tomb_seq)
 
-    dedup_removable: list[tuple[str, list[str], str]] = []
-    by_fp: dict[str, tuple[list[str], str]] = {}
+    dedup_removable: list[tuple[int, str, list[str], str]] = []
+    by_key: dict[tuple[int, str], tuple[list[str], str]] = {}
     for item in targets:
         if item.fingerprint is not None and item.present_in_raw:
-            if item.fingerprint in by_fp:
-                by_fp[item.fingerprint][0].append(item.label)
+            key = (item.entry_seq, item.fingerprint)
+            if key in by_key:
+                by_key[key][0].append(item.label)
             else:
                 labels = [item.label]
-                by_fp[item.fingerprint] = (labels, item.preview)
-                dedup_removable.append((item.fingerprint, labels, item.preview))
+                by_key[key] = (labels, item.preview)
+                dedup_removable.append((item.entry_seq, item.fingerprint, labels, item.preview))
 
     if not args.yes:
         print(f"Dry run for turn {turn_num} (no changes made; pass --yes to remove):")
-        print("Note: Identical text is stored once, so removing it removes every copy.")
+        print(
+            "Note: Identical text is stored once in raw_pile; the shared row is only deleted "
+            "once every copy referencing it has been removed."
+        )
         for item in targets:
             if item.inline_legacy:
                 print(f"  [inline legacy - not in raw_pile] {item.label}: {item.preview}")
@@ -296,8 +315,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Nothing to remove for turn {turn_num} (already removed or stored inline).")
         return 0
 
-    for fp, labels, preview in dedup_removable:
-        tombstone = remove_raw(args.db, args.session, fp, args.reason)
+    for entry_seq, fp, labels, preview in dedup_removable:
+        tombstone = remove_raw(
+            args.db,
+            args.session,
+            fp,
+            args.reason,
+            entry_seq=entry_seq,
+        )
         print(f"Removed {', '.join(labels)} ({fp}, tombstone seq={tombstone.seq}): {preview}")
     print(f"Removed {len(dedup_removable)} raw item(s) for turn {turn_num}.")
     return 0

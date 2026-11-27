@@ -214,8 +214,9 @@ def create_server(
 
     cartridge = load_cartridge(cartridge_path)
 
-    # Promise P14: verify cartridge & kernel versions against the default session
-    # at startup, and also lazily on first use of each per-user session (once per
+    # Promise P14: verify cartridge & kernel versions against every existing
+    # session in the ledger (plus the configured default session) at startup,
+    # and lazily on first use of any brand-new per-user session (once per
     # session per process, guarded by session_init_lock).
     initialized_sessions: set[str] = set()
     session_init_lock = threading.Lock()
@@ -223,12 +224,14 @@ def create_server(
     startup_ledger = SQLiteLedger(db_path)
     try:
         startup_engine = SkeinEngine(cartridge, startup_ledger)
-        try:
-            startup_engine.ensure_startup_releases(session_id)
-            initialized_sessions.add(session_id)
-        except SkeinIntegrityError:
-            # Ledger corruption/tamper is surfaced cleanly on HTTP requests (Promise P7).
-            pass
+        sessions_to_check = list(dict.fromkeys([session_id, *startup_ledger.list_sessions()]))
+        for sid_to_check in sessions_to_check:
+            try:
+                startup_engine.ensure_startup_releases(sid_to_check)
+                initialized_sessions.add(sid_to_check)
+            except SkeinIntegrityError:
+                # Ledger corruption/tamper is surfaced cleanly on HTTP requests (Promise P7).
+                pass
     finally:
         startup_ledger.close()
 
@@ -557,6 +560,12 @@ def create_server(
                             self._send_json(HTTPStatus.OK, {"reply": cmd_result.output})
                             return
 
+                        if hasattr(seat, "last_error"):
+                            try:
+                                seat.last_error = None
+                            except (AttributeError, TypeError):
+                                pass
+
                         if clean_msg_id is not None:
                             outcome = engine.run_turn(
                                 active_session,
@@ -565,7 +574,13 @@ def create_server(
                             )
                         else:
                             outcome = engine.run_turn(active_session, user_message)
-                        api_error = getattr(seat, "last_error", None)
+                        # Only report api_error if the model actually ran this request
+                        # (dedup resends and ingress errors never call the seat).
+                        api_error = (
+                            getattr(seat, "last_error", None)
+                            if outcome.viewport is not None
+                            else None
+                        )
                     finally:
                         ledger.close()
             except SkeinIntegrityError as exc:

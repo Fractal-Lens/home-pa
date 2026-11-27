@@ -102,8 +102,47 @@ def externalize_payload(
     return out, raw_items
 
 
+def dead_refs_from_entries(
+    entries: Sequence[LedgerEntry],
+) -> tuple[set[tuple[int, str]], dict[str, int]]:
+    """Collect tombstoned references from a session's stored entries.
+
+    Returns `(dead_targeted, max_session_tomb_seq)` where:
+    - `dead_targeted` holds `(entry_seq, fingerprint)` pairs killed by targeted tombstones.
+    - `max_session_tomb_seq` maps `fingerprint -> max tombstone seq` for session-wide tombstones
+      (those without an `entry_seq`), which mark all earlier entries (`entry.seq < tomb_seq`) dead.
+    """
+    dead_targeted: set[tuple[int, str]] = set()
+    max_session_tomb_seq: dict[str, int] = {}
+    for entry in entries:
+        if entry.event_type != "raw_removed":
+            continue
+        fp = entry.payload.get("fingerprint")
+        if not isinstance(fp, str) or not fp:
+            continue
+        raw_seq = entry.payload.get("entry_seq")
+        if isinstance(raw_seq, int) and not isinstance(raw_seq, bool):
+            dead_targeted.add((raw_seq, fp))
+        else:
+            prev = max_session_tomb_seq.get(fp, 0)
+            if entry.seq > prev:
+                max_session_tomb_seq[fp] = entry.seq
+    return dead_targeted, max_session_tomb_seq
+
+
+def is_ref_removed(
+    entry_seq: int,
+    fp: str,
+    dead_targeted: set[tuple[int, str]],
+    max_session_tomb_seq: Mapping[str, int],
+) -> bool:
+    """Return True if the reference to `fp` at `entry_seq` has been tombstoned."""
+    return (entry_seq, fp) in dead_targeted or entry_seq < max_session_tomb_seq.get(fp, 0)
+
+
 def collect_raw_refs(entries: Sequence[LedgerEntry]) -> list[str]:
-    """Return all unique `$raw` fingerprints referenced by `entries`, preserving order."""
+    """Return all unique live `$raw` fingerprints referenced by `entries`, preserving order."""
+    dead_targeted, max_session_tomb_seq = dead_refs_from_entries(entries)
     seen: dict[str, None] = {}
     for entry in entries:
         if entry.event_type == "turn_committed":
@@ -114,17 +153,30 @@ def collect_raw_refs(entries: Sequence[LedgerEntry]) -> list[str]:
             continue
         for field_name in fields:
             fp = extract_raw_ref(entry.payload.get(field_name))
-            if fp is not None:
+            if fp is not None and not is_ref_removed(
+                entry.seq, fp, dead_targeted, max_session_tomb_seq
+            ):
                 seen[fp] = None
     return list(seen)
 
 
-def hydrate_entry(entry: LedgerEntry, raw_map: Mapping[str, str]) -> LedgerEntry:
+def hydrate_entry(
+    entry: LedgerEntry,
+    raw_map: Mapping[str, str],
+    *,
+    dead_targeted: set[tuple[int, str]] | None = None,
+    max_session_tomb_seq: Mapping[str, int] | None = None,
+) -> LedgerEntry:
     """Return a hydrated copy of `entry`, verifying every loaded raw fingerprint.
 
     Never pass hydrated copies to `verify_chain`: chain hashes cover stored `$raw` refs.
     Entries holding inline text from older ledgers pass through unchanged.
+    References marked dead by `raw_removed` tombstones (or missing from `raw_map`)
+    hydrate to `"[removed]"`.
     """
+    targeted = dead_targeted if dead_targeted is not None else set()
+    session_tombs = max_session_tomb_seq if max_session_tomb_seq is not None else {}
+
     if entry.event_type == "turn_committed":
         new_payload = dict(entry.payload)
         changed = False
@@ -133,7 +185,7 @@ def hydrate_entry(entry: LedgerEntry, raw_map: Mapping[str, str]) -> LedgerEntry
             if fp is None:
                 continue
             changed = True
-            if fp not in raw_map:
+            if is_ref_removed(entry.seq, fp, targeted, session_tombs) or fp not in raw_map:
                 new_payload[field_name] = REMOVED_TEXT
                 continue
             content = raw_map[fp]
@@ -154,7 +206,7 @@ def hydrate_entry(entry: LedgerEntry, raw_map: Mapping[str, str]) -> LedgerEntry
             if fp is None:
                 continue
             changed = True
-            if fp not in raw_map:
+            if is_ref_removed(entry.seq, fp, targeted, session_tombs) or fp not in raw_map:
                 new_payload[field_name] = REMOVED_TEXT
                 continue
             content = raw_map[fp]
@@ -180,7 +232,16 @@ def hydrate_entries(
     raw_map: Mapping[str, str],
 ) -> list[LedgerEntry]:
     """Hydrate a sequence of stored ledger entries into copies backed by verified raw text."""
-    return [hydrate_entry(entry, raw_map) for entry in entries]
+    dead_targeted, max_session_tomb_seq = dead_refs_from_entries(entries)
+    return [
+        hydrate_entry(
+            entry,
+            raw_map,
+            dead_targeted=dead_targeted,
+            max_session_tomb_seq=max_session_tomb_seq,
+        )
+        for entry in entries
+    ]
 
 
 def remove_raw(
@@ -189,9 +250,10 @@ def remove_raw(
     fingerprint: str,
     reason: str = "",
     *,
+    entry_seq: int | None = None,
     chronos_ts: str | None = None,
 ) -> LedgerEntry:
-    """Atomically append a `raw_removed` tombstone and delete the `raw_pile` row."""
+    """Atomically append a `raw_removed` tombstone and delete `raw_pile` only if no live refs remain."""
     from skein.ledger import SQLiteLedger
 
     ledger = SQLiteLedger(db_path)
@@ -200,6 +262,7 @@ def remove_raw(
             session_id,
             fingerprint,
             reason,
+            entry_seq=entry_seq,
             chronos_ts=chronos_ts,
         )
     finally:

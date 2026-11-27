@@ -1,9 +1,9 @@
 """Locked tests for skein.commands — local `skein:` command router and `skein: diagnostic`.
 
 Verifies:
-- Exact lowercase `skein:` prefix + optional whitespace + all-lowercase command matching.
-- Mixed-case/capitalized messages bypass commands and go to normal chat.
-- Unknown lowercase `skein: <cmd>` returns a local error listing available commands.
+- Case-insensitive `skein:` prefix + optional whitespace + command matching (normalized to lowercase).
+- Bare prefixes, prose with punctuation, or non-leading prefixes bypass commands and go to normal chat.
+- Unknown `skein: <cmd>` returns a short local reply (`Unknown command. Try skein: commands`).
 - `skein: diagnostic` never calls OpenAI, never mutates SQLite history, never alters P0-P3.
 - Extensibility for future commands (e.g., `skein: clear cache`, `skein: collapse`).
 - Identical behavior over `app.py`'s `/api/chat` endpoint.

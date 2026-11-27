@@ -22,7 +22,11 @@ from typing import Any, Protocol, TypeVar
 from skein.canon import HASH_METHOD
 from skein.errors import SKEIN_SPEC_VERSION, SkeinIntegrityError
 from skein.layers import LAYER_P0, LAYER_P1, LAYER_P2, LAYER_P3
-from skein.raw_pile import RAW_PILE_SCHEMA_SQL, fingerprint as _raw_fingerprint
+from skein.raw_pile import (
+    RAW_PILE_SCHEMA_SQL,
+    extract_raw_ref as _extract_raw_ref,
+    fingerprint as _raw_fingerprint,
+)
 
 GENESIS_HASH = "sha256:genesis"
 LEDGER_HASH_METHOD = "sha256:ledger-v1"
@@ -627,25 +631,85 @@ class SQLiteLedger:
                 found[str(row["fingerprint"])] = str(row["content"])
         return found
 
+    def list_sessions(self) -> list[str]:
+        """Return all distinct session IDs currently stored in `ledger_entries`."""
+        rows = self._conn.execute(
+            "SELECT DISTINCT session_id FROM ledger_entries ORDER BY session_id ASC"
+        ).fetchall()
+        return [str(r["session_id"]) for r in rows]
+
+    def _has_live_raw_references(self, fp: str) -> bool:
+        """Return True if any non-tombstoned entry in any session still references `fp`."""
+        rows = self._conn.execute(
+            """
+            SELECT session_id, seq, event_type, payload_json
+            FROM ledger_entries
+            WHERE event_type IN ('turn_committed', 'tool_call', 'raw_removed')
+              AND instr(payload_json, ?) > 0
+            ORDER BY session_id ASC, seq ASC
+            """,
+            (fp,),
+        ).fetchall()
+
+        by_session: dict[str, list[tuple[int, str, dict[str, Any]]]] = {}
+        for r in rows:
+            sid = str(r["session_id"])
+            by_session.setdefault(sid, []).append(
+                (int(r["seq"]), str(r["event_type"]), json.loads(str(r["payload_json"])))
+            )
+
+        for sid_rows in by_session.values():
+            dead_targeted: set[int] = set()
+            max_session_tomb_seq = 0
+            for seq, etype, payload in sid_rows:
+                if etype != "raw_removed" or payload.get("fingerprint") != fp:
+                    continue
+                raw_seq = payload.get("entry_seq")
+                if isinstance(raw_seq, int) and not isinstance(raw_seq, bool):
+                    dead_targeted.add(raw_seq)
+                elif seq > max_session_tomb_seq:
+                    max_session_tomb_seq = seq
+
+            for seq, etype, payload in sid_rows:
+                if etype == "turn_committed":
+                    fields = ("player_input", "emission")
+                elif etype == "tool_call":
+                    fields = ("inputs", "result")
+                else:
+                    continue
+                if seq in dead_targeted or seq < max_session_tomb_seq:
+                    continue
+                for field_name in fields:
+                    if _extract_raw_ref(payload.get(field_name)) == fp:
+                        return True
+        return False
+
     def remove_raw(
         self,
         session_id: str,
         fingerprint: str,
         reason: str = "",
         *,
+        entry_seq: int | None = None,
         chronos_ts: str | None = None,
     ) -> LedgerEntry:
-        """Atomically append a `raw_removed` tombstone and delete the `raw_pile` row."""
+        """Atomically append a `raw_removed` tombstone and delete `raw_pile` only if no live refs remain."""
         if not isinstance(session_id, str) or not session_id.strip():
             raise ValueError("session_id must be a non-empty string")
         if not isinstance(fingerprint, str) or not fingerprint.strip():
             raise ValueError("fingerprint must be a non-empty string")
+        if entry_seq is not None and (
+            not isinstance(entry_seq, int) or isinstance(entry_seq, bool) or entry_seq < 1
+        ):
+            raise ValueError("entry_seq must be a positive integer")
 
         ts = chronos_ts or _utc_now_iso()
         payload_dict: dict[str, Any] = {
             "fingerprint": fingerprint,
             "reason": str(reason),
         }
+        if entry_seq is not None:
+            payload_dict["entry_seq"] = entry_seq
         fps_dict: dict[str, str] = {}
         recipe_dict = default_hash_recipe()
         payload_json = _canonical_json(payload_dict)
@@ -700,10 +764,11 @@ class SQLiteLedger:
                     recipe_json,
                 ),
             )
-            self._conn.execute(
-                "DELETE FROM raw_pile WHERE fingerprint = ?",
-                (fingerprint,),
-            )
+            if not self._has_live_raw_references(fingerprint):
+                self._conn.execute(
+                    "DELETE FROM raw_pile WHERE fingerprint = ?",
+                    (fingerprint,),
+                )
             self._conn.execute("COMMIT")
         except Exception:
             self._conn.execute("ROLLBACK")
