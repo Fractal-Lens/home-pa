@@ -1,4 +1,4 @@
-"""Promise verification tests mapped 1-to-1 to promises.md / PROMISES.md (P1 through P35).
+"""Promise verification tests mapped 1-to-1 to promises.md / PROMISES.md (P1 through P36).
 
 Each test checks real, observable behavior for its promise.
 Status lifecycle in promises.md: planned -> failing -> proven.

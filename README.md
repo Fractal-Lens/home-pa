@@ -29,6 +29,8 @@ python app.py --host 127.0.0.1 --port 8000 --require-auth
 
 * With authentication **off** (local loopback dev), `app.py` uses `--session` (default `sess_local_pa_default`) in `pa_chat.sqlite3`, while `chat.py` defaults to its separate `pa_dev.sqlite3` database so terminal testing stays out of web chat history.
 * With authentication **on**, each signed-in account gets its own private session derived from `SESSION_SECRET` and their identity provider subject ID (never a shared default session, and raw emails/UIDs never appear in session IDs, viewports, or ledger payloads).
+* At startup, `app.py` verifies cartridge and kernel versions against every existing session in the database and refuses to boot if `blueprint.xml` or `skein/kernel.py` changed without a version bump.
+* Built-in local chat commands (case-insensitive, zero model calls): `skein: diagnostic` (shows your session ID, frozen prefix hash, layer estimates, and your own latest ledger token usage), `skein: notes`, `skein: tools`, and `skein: commands`.
 
 ## Environment Variables
 

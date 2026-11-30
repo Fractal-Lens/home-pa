@@ -105,6 +105,7 @@
 - **Context:** Understanding prompt-cache hit rates, cache-write overhead, and daily spend requires durable token telemetry even when conversation text is later removed.
 - **Decision:** Add `cache_write_tokens` (summed across tool rounds) and `service_tier` to `UsageStats`; record inline numeric `"usage"` (`model`, `service_tier`, `input_tokens`, `cached_tokens`, `cache_write_tokens`, `output_tokens`, integer `tool_calls` count) on `turn_committed` when a seat ran (omitted offline); surface `cache_write` in `skein: diagnostic` and `chat.py --debug`; ship `usage_report.py` with a clearly commented per-1M-token price table.
 - **Consequence:** Daily token and cost summaries work directly from the append-only ledger without touching `raw_pile`, and erasing sensitive chat text never corrupts usage accounting.
+- **Status update (2026-11-26):** `skein: diagnostic` updated by ADR-025 on 2026-11-26 to read usage from the caller's own latest `turn_committed` ledger entry rather than shared `seat.last_usage`.
 
 ---
 
@@ -132,6 +133,7 @@
 - **Context:** Sharing one `DEFAULT_SESSION` across all allowed household accounts mixed personal chats and lists together, and running local `chat.py` against `pa_chat.sqlite3` risked polluting web chat state.
 - **Decision:** When auth is enabled, derive each caller's session ID via `"sess_u_" + HMAC-SHA256(SESSION_SECRET, uid)[:24]` (refusing startup without `SESSION_SECRET`), route turns, `/api/history`, `message_id` dedup, lists, and `skein:` commands to the caller's session, run `ensure_startup_releases` lazily once per session per process under a lock, and default `chat.py` to `pa_dev.sqlite3` while printing which DB it opened.
 - **Consequence:** Each signed-in person has an isolated private thread and lists synced across all their devices with zero raw emails or UIDs in session IDs, viewports, or ledger payloads; `SESSION_SECRET` must remain permanent once set so sessions are not orphaned.
+- **Status update (2026-11-26):** Startup verification extended by ADR-025 on 2026-11-26 to check every distinct existing session in the ledger at startup (in addition to lazy init for new sessions).
 
 ---
 
@@ -150,6 +152,7 @@
 - **Context:** An append-only hash-chained ledger cannot delete inline text without breaking the chain, yet household users need a clean way to forget sensitive messages or tool outputs.
 - **Decision:** Add `skein/raw_pile.py` and table `raw_pile(fingerprint TEXT PRIMARY KEY, content TEXT NOT NULL, first_seen_ts TEXT NOT NULL)` keyed by `"sha256:raw-v1:<hex>"`. Externalize `turn_committed` (`player_input`, `emission`) and `tool_call` (`inputs`, `result` as canonical JSON) into `{"$raw": "<fp>"}` refs inserted in the same `append_batch` transaction. Run `verify_chain` strictly on stored entries before hydrating copies (verifying every fetched fingerprint and raising `SkeinIntegrityError` on mismatch; missing rows hydrate to `"[removed]"` and skip removed tool calls for notes). Provide transactional `remove_raw` (appends `"raw_removed"` tombstone + deletes raw row) and CLI `forget.py` (`--find`, dry-run `--turn`, `--yes`).
 - **Consequence:** Sensitive conversation text can be erased cleanly without breaking ledger verification, tampering with `raw_pile` is caught on replay, and older inline ledgers remain readable. Because identical text is stored once, removing a fingerprint removes every copy referencing it.
+- **Status update (2026-11-26):** Deletion semantics refined by ADR-025 on 2026-11-26 to reference-counted safe forget: `remove_raw` appends an entry-scoped `raw_removed` tombstone and only deletes the `raw_pile` row once zero live references remain across all sessions.
 
 ---
 
@@ -195,6 +198,7 @@
 - **Context:** Acquiring `turn_lock` in `GET /api/history` stalled history loads whenever a slow model turn was in flight, and reading `seat.last_error` after releasing `turn_lock` risked cross-request error leakage.
 - **Decision:** Remove `turn_lock` from `GET /api/history` (relying on SQLite WAL snapshot consistency), and capture `seat.last_error` into a local variable inside `turn_lock` immediately after `engine.run_turn`.
 - **Consequence:** Opening or refreshing the app never blocks behind an active turn, and any seat error belongs strictly to its own HTTP response.
+- **Status update (2026-11-26):** Hardened by ADR-025 on 2026-11-26 to clear `seat.last_error` under `turn_lock` before `engine.run_turn` and only report `api_error` when the model actually ran.
 
 ---
 
@@ -204,3 +208,12 @@
 - **Context:** Full-chain verification (`verify_chain`) on every replay is linear in session length, which is fast for single-household SQLite ledgers (hundreds to low thousands of turns) but could eventually become noticeable at much larger scale.
 - **Decision:** Defer incremental/checkpointed ledger verification to a future SkeinCore ADR. Do not introduce a heavier database engine, background indexer, or secondary cache table in SkeinLite just for speed.
 - **Consequence:** SkeinLite stays simple, single-file SQLite, and fully verified on every replay until real measured latency justifies a SkeinCore design.
+
+---
+
+## ADR-025 — Multi-User Review Hardening (Safe Forget, Per-User Diagnostics, All-Session Startup Gate & Sign-In Cleanup)
+- **Date:** 2026-11-26
+- **Status:** `Achieved` (updates ADR-013, ADR-016, ADR-018, ADR-019, and ADR-023)
+- **Context:** Post-Block 14 review identified five multi-user edge cases: (1) deleting a shared `raw_pile` row erased identical text in other users' sessions or other turns in the same session, (2) `skein: diagnostic` read shared `seat.last_usage`, (3) a dedup resend could inherit a stale `seat.last_error` from an earlier failed request, (4) startup version verification checked only `DEFAULT_SESSION` rather than existing `sess_u_...` sessions, and (5) `web/index.html` attached sign-in listeners after `getRedirectResult`, blanked redirect errors on `onAuthStateChanged(null)`, and kept previous `pending` / DOM bubbles after sign-out.
+- **Decision:** Make `SQLiteLedger.remove_raw` and `skein/raw_pile.py` reference-counted and tombstone-aware (`entry_seq`-scoped `raw_removed` tombstones passed by `forget.py`; `DELETE FROM raw_pile` runs only when zero live references remain across all sessions, while tombstoned entries hydrate as `"[removed]"`). Read `skein: diagnostic` usage from the caller's own latest `turn_committed` `"usage"` block (`"none yet"` when absent). Clear `seat.last_error = None` inside `turn_lock` before `engine.run_turn` and only report `api_error` when `outcome.viewport is not None`. Run `ensure_startup_releases` at startup across every distinct `session_id` returned by `SQLiteLedger.list_sessions()` (plus `session_id`). In `web/index.html`, bind sign-in/sign-out click listeners before awaiting `getRedirectResult`, keep redirect/sign-in errors visible across `onAuthStateChanged(null)` until retry or sign-in, and clear `pending = null` and `messagesEl.innerHTML = ""` on sign-out.
+- **Consequence:** Household users remain strictly isolated across forgetting, diagnostics, errors, and sign-out on shared devices, and unbumped cartridge or kernel edits are always caught at server startup regardless of which user sessions exist in SQLite.
