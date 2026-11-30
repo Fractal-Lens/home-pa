@@ -8,7 +8,7 @@ Deterministic stateful harness surrounding language models: **the model proposes
 * **Sovereign Event Log & Removable Raw Pile:** Append-only SHA-256 hash-chained SQLite ledger (`sha256:ledger-v1`) enforced by SQLite triggers and atomic `append_batch` transactions. Because the chain uses unkeyed SHA-256 (no HMAC key or external head anchor), hash verification catches accidental corruption and broken links—not full chain recomputation or tail truncation by someone with direct database access. User messages, replies, and tool payloads live in the content-addressed `raw_pile` table referenced via `{"$raw": "sha256:raw-v1:<hex>"}` so individual turns can be erased with `forget.py` without breaking the chain.
 * **OpenAI Packaging & Multi-User Auth:** SkeinLite is optimized for OpenAI (`adapters/openai_seat.py` sends `P0–P3` in a `developer` message, splits `P4` at turn boundaries, and places explicit cache breakpoints when supported); other providers or OpenRouter belong in separate `NarratorSeat` adapter files. When authentication is enabled, each signed-in user gets their own private thread and lists derived via HMAC-SHA256 from their account ID, synced across devices.
 
-See [PROMISES.md](PROMISES.md) for the full `P1–P36` promise index and guarding tests, and [DECISIONS.md](DECISIONS.md) for the append-only architectural decision ledger.
+See [PROMISES.md](PROMISES.md) for the full `P1–P37` promise index and guarding tests, and [DECISIONS.md](DECISIONS.md) for the append-only architectural decision ledger.
 
 ## Running Locally
 
@@ -44,6 +44,9 @@ Configure via `.env` (loaded automatically on startup) or environment variables.
 | `OPENAI_API_BASE` | `https://api.openai.com/v1` | No | Override OpenAI Responses API base URL. |
 | `OPENAI_CACHE_MARKERS` | `auto` (`auto` \| `on` \| `off`) | No | Explicit prompt-cache markers (`auto` enables them for `gpt-6*` and `gpt-5.6*`). |
 | `OPENAI_CACHE_TTL` | `30m` (`30m` \| `12h`) | No | Explicit prompt-cache TTL; any other value is refused at startup. |
+| `MAX_OUTPUT_TOKENS` | `2000` (positive whole number) | No | Per-call output token cap (includes reasoning tokens); invalid values are refused at startup. |
+| `MODEL_VERBOSITY` | `medium` (`low` \| `medium` \| `high`) | No | Response verbosity passed in `text.verbosity`; invalid values are refused at startup. |
+| `MODEL_TIMEOUT_S` | `120` (positive number, seconds) | No | Per-call HTTP timeout in seconds (timeouts are never retried); invalid values are refused at startup. |
 | `TAVILY_API_KEY` | `tvly-...` | No | Enables Tavily primary `web_search` and selective `read_webpage` extraction; falls back to DuckDuckGo when unset. |
 | `ALLOWED_EMAILS` | `you@example.com,other@example.com` | Yes when auth is on | Comma-separated allow-list of verified Google account emails. Required for `--require-auth`, non-loopback binds, or `ALLOWED_HOSTS`. |
 | `ALLOWED_HOSTS` | `<your-domain>` | Behind proxy | Comma-separated hostnames allowed in `Host` / `Origin` headers (enforces auth when set). |

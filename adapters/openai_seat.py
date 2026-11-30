@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import email.utils
 import json
+import math
 import os
 import re
 import time
@@ -45,6 +46,9 @@ DEFAULT_MODEL = "gpt-6.1-terra"
 DEFAULT_SERVICE_TIER = "default"
 DEFAULT_REASONING_EFFORT = "low"
 DEFAULT_VERBOSITY = "medium"
+VALID_VERBOSITIES = ("low", "medium", "high")
+DEFAULT_MAX_OUTPUT_TOKENS = 2000
+DEFAULT_TIMEOUT_S = 120.0
 DEFAULT_API_BASE = "https://api.openai.com/v1"
 DEFAULT_CACHE_MARKERS = "auto"
 DEFAULT_CACHE_TTL = "30m"
@@ -57,6 +61,13 @@ _EM_WRAPPER_RE = re.compile(
     r"^\s*<(?:emission|em)>(.*?)</(?:emission|em)>\s*$",
     re.DOTALL | re.IGNORECASE,
 )
+_OPEN_EMISSION_TAG_RE = re.compile(r"^\s*<(?:emission|em)>", re.IGNORECASE)
+_CAPPED_CONTINUE_LINE = '(I stopped there — say "continue" for more.)'
+_CAPPED_EMPTY_ERROR = (
+    "The reply hit its length limit before any text came through. "
+    "Send skein: long, then ask again."
+)
+_TIMEOUT_ERROR = "The model took too long to answer."
 
 TransportFn = Callable[[str, dict[str, str], dict[str, Any]], dict[str, Any]]
 
@@ -254,11 +265,25 @@ def _resolve_cache_markers_enabled(model: str, mode: str) -> bool:
     return model.lower().startswith(_AUTO_CACHE_MARKER_PREFIXES)
 
 
+def _is_max_output_tokens_incomplete(response_json: dict[str, Any]) -> bool:
+    """Return True when the API stopped early because output hit `max_output_tokens`."""
+    if response_json.get("status") != "incomplete":
+        return False
+    details = response_json.get("incomplete_details")
+    return isinstance(details, dict) and details.get("reason") == "max_output_tokens"
+
+
+def _strip_unclosed_opening_tag(raw_text: str) -> str:
+    """Drop an unclosed leading `<emission>` or `<em>` tag (including nested shorthand)."""
+    cleaned = _OPEN_EMISSION_TAG_RE.sub("", raw_text).strip()
+    return _OPEN_EMISSION_TAG_RE.sub("", cleaned).strip()
+
+
 def _default_transport(
     url: str,
     headers: dict[str, str],
     payload: dict[str, Any],
-    timeout_s: float = 60.0,
+    timeout_s: float = DEFAULT_TIMEOUT_S,
 ) -> dict[str, Any]:
     body = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(url, data=body, headers=headers, method="POST")
@@ -277,6 +302,7 @@ class OpenAINarratorSeat:
         service_tier: str | None = None,
         reasoning_effort: str | None = None,
         verbosity: str | None = None,
+        max_output_tokens: int | None = None,
         api_base: str | None = None,
         tool_registry: ToolRegistry | None = None,
         max_tool_rounds: int = 4,
@@ -284,7 +310,7 @@ class OpenAINarratorSeat:
         allow_untagged_fallback: bool = False,
         cache_markers: str | None = None,
         cache_ttl: str | None = None,
-        timeout_s: float = 60.0,
+        timeout_s: float | None = None,
         transport: TransportFn | None = None,
         sleep_fn: Callable[[float], None] | None = None,
     ) -> None:
@@ -302,7 +328,73 @@ class OpenAINarratorSeat:
         ).strip()
         self.service_tier = resolved_tier or DEFAULT_SERVICE_TIER
         self.reasoning_effort = (reasoning_effort or DEFAULT_REASONING_EFFORT).strip()
-        self.verbosity = (verbosity or DEFAULT_VERBOSITY).strip()
+
+        raw_verbosity = verbosity if verbosity is not None else os.environ.get("MODEL_VERBOSITY", "")
+        if not isinstance(raw_verbosity, str):
+            raise ValueError(
+                f"Invalid MODEL_VERBOSITY={raw_verbosity!r}; "
+                f"expected one of: {', '.join(VALID_VERBOSITIES)}"
+            )
+        resolved_verbosity = raw_verbosity.strip().lower() or DEFAULT_VERBOSITY
+        if resolved_verbosity not in VALID_VERBOSITIES:
+            raise ValueError(
+                f"Invalid MODEL_VERBOSITY={resolved_verbosity!r}; "
+                f"expected one of: {', '.join(VALID_VERBOSITIES)}"
+            )
+        self.verbosity = resolved_verbosity
+
+        if max_output_tokens is not None:
+            if isinstance(max_output_tokens, bool) or not isinstance(max_output_tokens, int) or max_output_tokens <= 0:
+                raise ValueError(
+                    f"Invalid MAX_OUTPUT_TOKENS={max_output_tokens!r}; "
+                    "expected a positive whole number"
+                )
+            resolved_max_output_tokens = max_output_tokens
+        else:
+            raw_max_out = os.environ.get("MAX_OUTPUT_TOKENS", "").strip()
+            if not raw_max_out:
+                resolved_max_output_tokens = DEFAULT_MAX_OUTPUT_TOKENS
+            else:
+                try:
+                    resolved_max_output_tokens = int(raw_max_out)
+                except ValueError as exc:
+                    raise ValueError(
+                        f"Invalid MAX_OUTPUT_TOKENS={raw_max_out!r}; "
+                        "expected a positive whole number"
+                    ) from exc
+                if resolved_max_output_tokens <= 0:
+                    raise ValueError(
+                        f"Invalid MAX_OUTPUT_TOKENS={raw_max_out!r}; "
+                        "expected a positive whole number"
+                    )
+        self.max_output_tokens = resolved_max_output_tokens
+
+        if timeout_s is not None:
+            if isinstance(timeout_s, bool) or not isinstance(timeout_s, (int, float)):
+                raise ValueError(
+                    f"Invalid MODEL_TIMEOUT_S={timeout_s!r}; expected a positive number"
+                )
+            resolved_timeout_s = float(timeout_s)
+            if not math.isfinite(resolved_timeout_s) or resolved_timeout_s <= 0:
+                raise ValueError(
+                    f"Invalid MODEL_TIMEOUT_S={timeout_s!r}; expected a positive number"
+                )
+        else:
+            raw_timeout = os.environ.get("MODEL_TIMEOUT_S", "").strip()
+            if not raw_timeout:
+                resolved_timeout_s = DEFAULT_TIMEOUT_S
+            else:
+                try:
+                    resolved_timeout_s = float(raw_timeout)
+                except ValueError as exc:
+                    raise ValueError(
+                        f"Invalid MODEL_TIMEOUT_S={raw_timeout!r}; expected a positive number"
+                    ) from exc
+                if not math.isfinite(resolved_timeout_s) or resolved_timeout_s <= 0:
+                    raise ValueError(
+                        f"Invalid MODEL_TIMEOUT_S={raw_timeout!r}; expected a positive number"
+                    )
+
         self.api_base = ((api_base or os.environ.get("OPENAI_API_BASE", "")).strip() or DEFAULT_API_BASE).rstrip("/")
 
         resolved_markers = (
@@ -329,7 +421,7 @@ class OpenAINarratorSeat:
         self.max_tool_rounds = max(1, max_tool_rounds)
         self.max_retries = max(0, max_retries)
         self.allow_untagged_fallback = allow_untagged_fallback
-        self.timeout_s = timeout_s
+        self.timeout_s = resolved_timeout_s
         self._transport = transport
         self._sleep = sleep_fn if sleep_fn is not None else time.sleep
         self.last_usage: UsageStats | None = None
@@ -365,11 +457,20 @@ class OpenAINarratorSeat:
                         self._sleep(delay)
                         continue
                 return None
-            except Exception as exc:
+            except TimeoutError:
+                self.last_error = _TIMEOUT_ERROR
+                return None
+            except OSError as exc:
+                if isinstance(exc, urllib.error.URLError) and isinstance(exc.reason, TimeoutError):
+                    self.last_error = _TIMEOUT_ERROR
+                    return None
                 self.last_error = str(exc)
                 if attempt < self.max_retries:
                     self._sleep(float(1 << attempt))
                     continue
+                return None
+            except Exception as exc:
+                self.last_error = str(exc)
                 return None
         return None
 
@@ -434,10 +535,15 @@ class OpenAINarratorSeat:
         executed_tools: list[str] = []
         last_raw_text = ""
 
-        def _build_payload(items: list[dict[str, Any]]) -> dict[str, Any]:
+        def _build_payload(
+            items: list[dict[str, Any]],
+            *,
+            forbid_tools: bool = False,
+        ) -> dict[str, Any]:
             body: dict[str, Any] = {
                 "model": self.model,
                 "input": list(items),
+                "max_output_tokens": self.max_output_tokens,
                 "service_tier": self.service_tier,
                 "reasoning": {"effort": self.reasoning_effort},
                 "text": {"verbosity": self.verbosity},
@@ -452,13 +558,18 @@ class OpenAINarratorSeat:
             if tool_schemas:
                 body["tools"] = tool_schemas
                 body["include"] = ["reasoning.encrypted_content"]
+                if forbid_tools:
+                    body["tool_choice"] = "none"
             return body
 
         for round_idx in range(self.max_tool_rounds + 1):
+            forbid_tools = bool(tool_schemas) and round_idx == self.max_tool_rounds
             # When untagged fallback is enabled, never make a second paid call just for missing tags.
             emission_retries_left = 0 if self.allow_untagged_fallback else min(1, self.max_retries)
             while True:
-                response_json = self._call_with_retry(_build_payload(input_items))
+                response_json = self._call_with_retry(
+                    _build_payload(input_items, forbid_tools=forbid_tools)
+                )
                 if response_json is None:
                     return ""
 
@@ -513,6 +624,32 @@ class OpenAINarratorSeat:
 
                 raw_text = _extract_output_text(response_json)
                 last_raw_text = raw_text
+
+                # Capped reply: keep visible text (stripping unclosed opening tag) + continue line,
+                # never trigger a second call; if no visible text arrived, report length-limit error.
+                if _is_max_output_tokens_incomplete(response_json):
+                    extracted = extract_emission(raw_text) if raw_text else None
+                    visible = (
+                        extracted
+                        if extracted is not None
+                        else _strip_unclosed_opening_tag(raw_text)
+                    )
+                    self.last_usage = UsageStats(
+                        model=self.model,
+                        input_tokens=total_in,
+                        cached_tokens=total_cached,
+                        output_tokens=total_out,
+                        prompt_cache_key=cache_key,
+                        emission_tagged=(extracted is not None),
+                        tool_calls=tuple(executed_tools),
+                        cache_write_tokens=total_cache_write,
+                        service_tier=reported_tier,
+                    )
+                    if not visible:
+                        self.last_error = _CAPPED_EMPTY_ERROR
+                        return ""
+                    return f"{visible}\n\n{_CAPPED_CONTINUE_LINE}"
+
                 # Truly empty reply: never retry (never bill twice); engine reports model_error.
                 if not raw_text:
                     self.last_error = "Model returned an empty or untagged reply."
