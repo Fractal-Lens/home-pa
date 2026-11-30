@@ -4758,3 +4758,265 @@ def test_p36_review_fixes_stale_error_per_user_diag_safe_forget_startup_and_jwt_
     readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
     assert "defaults to `<project>.firebaseapp.com`" in readme
     assert "skein: diagnostic" in readme and "sess_u_" in readme
+
+
+# ---------------------------------------------------------------------------
+# P37. Every model call is bounded
+# ---------------------------------------------------------------------------
+def test_p37_every_model_call_is_bounded(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import io
+
+    for var in (
+        "MAX_OUTPUT_TOKENS",
+        "MODEL_VERBOSITY",
+        "MODEL_TIMEOUT_S",
+        "OPENAI_MODEL",
+        "OPENAI_SERVICE_TIER",
+        "OPENAI_CACHE_MARKERS",
+        "OPENAI_CACHE_TTL",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    cartridge = load_cartridge(CARTRIDGE_PATH)
+    preview_ledger = SQLiteLedger(":memory:")
+    try:
+        _, sample_vp = SkeinEngine(cartridge, preview_ledger).preview_viewport(
+            "sess_p37_0123456789abcdef",
+            now_utc=FIXED_UTC,
+        )
+    finally:
+        preview_ledger.close()
+
+    # 1. Default payloads carry max_output_tokens=2000 and text.verbosity="medium"; timeout_s=120.
+    default_payloads: list[dict[str, Any]] = []
+
+    def _capture_default(url: str, headers: dict[str, str], payload: dict[str, Any]) -> dict[str, Any]:
+        default_payloads.append(payload)
+        return _ok_response("Default ok.")
+
+    default_seat = OpenAINarratorSeat(
+        api_key="sk-test-fake",
+        transport=_capture_default,
+        sleep_fn=lambda _: None,
+    )
+    assert default_seat.max_output_tokens == 2000
+    assert default_seat.timeout_s == 120
+    assert default_seat.narrate(sample_vp) == "Default ok."
+    assert len(default_payloads) == 1
+    assert default_payloads[0].get("max_output_tokens") == 2000
+    assert default_payloads[0].get("text", {}).get("verbosity") == "medium"
+
+    # With MAX_OUTPUT_TOKENS=900, MODEL_VERBOSITY=low, MODEL_TIMEOUT_S=45.
+    monkeypatch.setenv("MAX_OUTPUT_TOKENS", "900")
+    monkeypatch.setenv("MODEL_VERBOSITY", "low")
+    monkeypatch.setenv("MODEL_TIMEOUT_S", "45")
+    env_payloads: list[dict[str, Any]] = []
+
+    def _capture_env(url: str, headers: dict[str, str], payload: dict[str, Any]) -> dict[str, Any]:
+        env_payloads.append(payload)
+        return _ok_response("Env ok.")
+
+    env_seat = OpenAINarratorSeat(
+        api_key="sk-test-fake",
+        transport=_capture_env,
+        sleep_fn=lambda _: None,
+    )
+    assert env_seat.max_output_tokens == 900
+    assert env_seat.timeout_s == 45
+    assert env_seat.narrate(sample_vp) == "Env ok."
+    assert env_payloads[-1].get("max_output_tokens") == 900
+    assert env_payloads[-1].get("text", {}).get("verbosity") == "low"
+
+    # Reading self.max_output_tokens on every payload build supports Block 16b's long mode.
+    env_seat.max_output_tokens = 1500
+    assert env_seat.narrate(sample_vp) == "Env ok."
+    assert env_payloads[-1].get("max_output_tokens") == 1500
+
+    # Constructor verbosity argument wins over MODEL_VERBOSITY env.
+    ctor_seat = OpenAINarratorSeat(
+        api_key="sk-test-fake",
+        verbosity="high",
+        transport=_capture_env,
+        sleep_fn=lambda _: None,
+    )
+    assert ctor_seat.verbosity == "high"
+    assert ctor_seat.narrate(sample_vp) == "Env ok."
+    assert env_payloads[-1].get("text", {}).get("verbosity") == "high"
+
+    monkeypatch.delenv("MAX_OUTPUT_TOKENS", raising=False)
+    monkeypatch.delenv("MODEL_VERBOSITY", raising=False)
+    monkeypatch.delenv("MODEL_TIMEOUT_S", raising=False)
+
+    # 2. Bad settings raise ValueError at construction (naming the variable).
+    monkeypatch.setenv("MAX_OUTPUT_TOKENS", "0")
+    with pytest.raises(ValueError, match="MAX_OUTPUT_TOKENS"):
+        OpenAINarratorSeat(api_key="sk-test-fake", transport=_capture_default, sleep_fn=lambda _: None)
+    monkeypatch.delenv("MAX_OUTPUT_TOKENS", raising=False)
+
+    monkeypatch.setenv("MODEL_VERBOSITY", "loud")
+    with pytest.raises(ValueError, match="MODEL_VERBOSITY"):
+        OpenAINarratorSeat(api_key="sk-test-fake", transport=_capture_default, sleep_fn=lambda _: None)
+    monkeypatch.delenv("MODEL_VERBOSITY", raising=False)
+
+    monkeypatch.setenv("MODEL_TIMEOUT_S", "abc")
+    with pytest.raises(ValueError, match="MODEL_TIMEOUT_S"):
+        OpenAINarratorSeat(api_key="sk-test-fake", transport=_capture_default, sleep_fn=lambda _: None)
+    monkeypatch.delenv("MODEL_TIMEOUT_S", raising=False)
+
+    # 3. Capped reply with partial text (allow_untagged_fallback=False, max_retries=1):
+    #    drops unclosed opening <emission> tag, appends blank line + continue line, 1 call only.
+    capped_calls = {"n": 0}
+
+    def _capped_partial_transport(url: str, headers: dict[str, str], payload: dict[str, Any]) -> dict[str, Any]:
+        capped_calls["n"] += 1
+        return {
+            "status": "incomplete",
+            "incomplete_details": {"reason": "max_output_tokens"},
+            "output": [
+                {
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [{"type": "output_text", "text": "<emission>Step 1. Boil water"}],
+                }
+            ],
+            "usage": {"input_tokens": 300, "output_tokens": 900, "input_tokens_details": {"cached_tokens": 0}},
+        }
+
+    capped_seat = OpenAINarratorSeat(
+        api_key="sk-test-fake",
+        allow_untagged_fallback=False,
+        max_retries=1,
+        transport=_capped_partial_transport,
+        sleep_fn=lambda _: None,
+    )
+    capped_reply = capped_seat.narrate(sample_vp)
+    assert capped_calls["n"] == 1
+    assert capped_reply == 'Step 1. Boil water\n\n(I stopped there — say "continue" for more.)'
+
+    # 4. Capped reply with no visible text returns "" and last_error mentions the length limit.
+    empty_cap_calls = {"n": 0}
+
+    def _capped_empty_transport(url: str, headers: dict[str, str], payload: dict[str, Any]) -> dict[str, Any]:
+        empty_cap_calls["n"] += 1
+        return {
+            "status": "incomplete",
+            "incomplete_details": {"reason": "max_output_tokens"},
+            "output": [],
+            "usage": {"input_tokens": 300, "output_tokens": 900, "input_tokens_details": {"cached_tokens": 0}},
+        }
+
+    empty_cap_seat = OpenAINarratorSeat(
+        api_key="sk-test-fake",
+        allow_untagged_fallback=False,
+        max_retries=1,
+        transport=_capped_empty_transport,
+        sleep_fn=lambda _: None,
+    )
+    assert empty_cap_seat.narrate(sample_vp) == ""
+    assert empty_cap_calls["n"] == 1
+    assert empty_cap_seat.last_error is not None
+    assert "length limit" in empty_cap_seat.last_error.lower()
+
+    # 5. Retry truth (max_retries=1):
+    #    - TimeoutError: called once, sleep_fn never called, clear last_error.
+    #    - URLError("refused"): called twice.
+    #    - HTTP 503: called twice.
+    timeout_calls = {"n": 0}
+    timeout_sleeps: list[float] = []
+
+    def _timeout_transport(url: str, headers: dict[str, str], payload: dict[str, Any]) -> dict[str, Any]:
+        timeout_calls["n"] += 1
+        raise TimeoutError("timed out waiting for response")
+
+    timeout_seat = OpenAINarratorSeat(
+        api_key="sk-test-fake",
+        max_retries=1,
+        transport=_timeout_transport,
+        sleep_fn=timeout_sleeps.append,
+    )
+    assert timeout_seat.narrate(sample_vp) == ""
+    assert timeout_calls["n"] == 1
+    assert timeout_sleeps == []
+    assert timeout_seat.last_error == "The model took too long to answer."
+
+    urlerr_calls = {"n": 0}
+    urlerr_sleeps: list[float] = []
+
+    def _urlerr_transport(url: str, headers: dict[str, str], payload: dict[str, Any]) -> dict[str, Any]:
+        urlerr_calls["n"] += 1
+        raise urllib.error.URLError("refused")
+
+    urlerr_seat = OpenAINarratorSeat(
+        api_key="sk-test-fake",
+        max_retries=1,
+        transport=_urlerr_transport,
+        sleep_fn=urlerr_sleeps.append,
+    )
+    assert urlerr_seat.narrate(sample_vp) == ""
+    assert urlerr_calls["n"] == 2
+    assert len(urlerr_sleeps) == 1
+
+    http503_calls = {"n": 0}
+    http503_sleeps: list[float] = []
+
+    def _http503_transport(url: str, headers: dict[str, str], payload: dict[str, Any]) -> dict[str, Any]:
+        http503_calls["n"] += 1
+        raise urllib.error.HTTPError(
+            url=url,
+            code=503,
+            msg="Service Unavailable",
+            hdrs={},  # type: ignore[arg-type]
+            fp=io.BytesIO(b"temporarily unavailable"),
+        )
+
+    http503_seat = OpenAINarratorSeat(
+        api_key="sk-test-fake",
+        max_retries=1,
+        transport=_http503_transport,
+        sleep_fn=http503_sleeps.append,
+    )
+    assert http503_seat.narrate(sample_vp) == ""
+    assert http503_calls["n"] == 2
+    assert len(http503_sleeps) == 1
+
+    # 6. Last tool round sends tool_choice="none" while keeping tools byte-identical.
+    tool_payloads: list[dict[str, Any]] = []
+
+    def _tool_until_none_transport(url: str, headers: dict[str, str], payload: dict[str, Any]) -> dict[str, Any]:
+        tool_payloads.append(json.loads(json.dumps(payload)))
+        if payload.get("tool_choice") == "none":
+            return _ok_response("Final answer after tool rounds.")
+        call_num = len(tool_payloads)
+        return {
+            "output": [
+                {
+                    "type": "function_call",
+                    "call_id": f"call_p37_{call_num}",
+                    "name": "get_current_time",
+                    "arguments": json.dumps({"timezone": "UTC"}),
+                }
+            ],
+            "usage": {"input_tokens": 200, "output_tokens": 15, "input_tokens_details": {"cached_tokens": 0}},
+        }
+
+    db_path = tmp_path / "p37_tools.sqlite3"
+    tools = build_default_tool_registry(db_path=db_path, now_fn=lambda: FIXED_UTC)
+    tool_seat = OpenAINarratorSeat(
+        api_key="sk-test-fake",
+        tool_registry=tools,
+        max_tool_rounds=2,
+        max_retries=1,
+        transport=_tool_until_none_transport,
+        sleep_fn=lambda _: None,
+    )
+    tool_reply = tool_seat.narrate_with_tools(sample_vp, tools)
+    assert tool_reply == "Final answer after tool rounds."
+    assert len(tool_payloads) == 3
+    assert "tool_choice" not in tool_payloads[0]
+    assert "tool_choice" not in tool_payloads[1]
+    assert tool_payloads[2].get("tool_choice") == "none"
+    tools_json = [json.dumps(p["tools"], sort_keys=True) for p in tool_payloads]
+    assert tools_json[0] == tools_json[1] == tools_json[2]
