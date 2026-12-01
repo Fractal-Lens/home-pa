@@ -282,6 +282,7 @@
       "please",
     ]);
     const RETRYABLE_STATUSES = new Set([500, 502, 503, 504]);
+    const CHAT_TIMEOUT_MS = 150000;
 
     let busy = false;
     let authRequired = false;
@@ -433,12 +434,17 @@
       setBusy(true);
 
       const thinkingEl = appendBubble("assistant thinking", "Thinking...");
+      const controller = new AbortController();
+      let timeoutId = null;
 
       try {
+        const headers = await authHeaders({ "Content-Type": "application/json" });
+        timeoutId = setTimeout(() => controller.abort(), CHAT_TIMEOUT_MS);
         const res = await fetch("/api/chat", {
           method: "POST",
-          headers: await authHeaders({ "Content-Type": "application/json" }),
+          headers,
           body: JSON.stringify({ message: payloadText, message_id: messageId }),
+          signal: controller.signal,
         });
         const data = await res.json().catch(() => ({}));
         thinkingEl.remove();
@@ -468,6 +474,7 @@
         pending = { text: payloadText, message_id: messageId };
         appendBubble("assistant", getRetryOffer());
       } finally {
+        if (timeoutId !== null) clearTimeout(timeoutId);
         setBusy(false);
       }
     }
