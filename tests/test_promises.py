@@ -2051,9 +2051,9 @@ def test_p20_pwa_assets_headers_no_store_and_history_pagination(
 
 
 # ---------------------------------------------------------------------------
-# P21. A resent message with the same message_id is answered once and billed once
+# P21. A resend with the same message_id after commit returns the saved reply with no new seat call, and exactly one turn commits
 # ---------------------------------------------------------------------------
-def test_p21_resent_message_with_same_message_id_is_billed_and_committed_once(
+def test_p21_resend_after_commit_returns_saved_reply_and_commits_once(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2131,6 +2131,67 @@ def test_p21_resent_message_with_same_message_id_is_billed_and_committed_once(
         assert committed[1].payload["message_id"] == "22222222-3333-4444-8555-666666666666"
     finally:
         check_l.close()
+
+    # Observed boundary: if the seat succeeds, the local save fails, and the client retries
+    # with the same message_id -> seat calls == 2, commits == 1 (provider billing unmeasured).
+    fail_db_path = tmp_path / "p21_save_fail.sqlite3"
+    fail_sid = "sess_p21_savefail_0123456"
+    fail_narrator = _CountingNarrator()
+    orig_append_batch = SQLiteLedger.append_batch
+    failed_once = {"done": False}
+
+    def _flaky_append_batch(self: SQLiteLedger, session_id: str, *args: Any, **kwargs: Any) -> Any:
+        if session_id == fail_sid and not failed_once["done"]:
+            failed_once["done"] = True
+            raise sqlite3.OperationalError("simulated disk write failure")
+        return orig_append_batch(self, session_id, *args, **kwargs)
+
+    monkeypatch.setattr(SQLiteLedger, "append_batch", _flaky_append_batch)
+    fail_server = web_app.create_server(
+        host="127.0.0.1",
+        port=0,
+        db_path=fail_db_path,
+        session_id=fail_sid,
+        cartridge_path=CARTRIDGE_PATH,
+        narrator_seat=fail_narrator,
+    )
+    fail_thread = threading.Thread(target=fail_server.serve_forever, daemon=True)
+    fail_thread.start()
+    fail_port = fail_server.server_port
+
+    def _post_fail(payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        conn = http.client.HTTPConnection("127.0.0.1", fail_port, timeout=5)
+        conn.request(
+            "POST",
+            "/api/chat",
+            body=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Host": f"127.0.0.1:{fail_port}"},
+        )
+        resp = conn.getresponse()
+        body = json.loads(resp.read().decode("utf-8"))
+        conn.close()
+        return resp.status, body
+
+    try:
+        retry_msg_id = "33333333-4444-4555-8666-777777777777"
+        st_f1, _ = _post_fail({"message": "Save fails first time", "message_id": retry_msg_id})
+        st_f2, body_f2 = _post_fail({"message": "Save fails first time", "message_id": retry_msg_id})
+        assert st_f1 == 500
+        assert st_f2 == 200
+        assert body_f2["reply"] == "Unique reply #2"
+    finally:
+        fail_server.shutdown()
+        fail_server.server_close()
+        fail_thread.join(timeout=2)
+
+    check_fail = SQLiteLedger(fail_db_path)
+    try:
+        fail_committed = [e for e in check_fail.read_all(fail_sid) if e.event_type == "turn_committed"]
+        assert fail_narrator.calls == 2
+        assert len(fail_committed) == 1
+        assert fail_committed[0].payload["message_id"] == "33333333-4444-4555-8666-777777777777"
+    finally:
+        check_fail.close()
 
 
 # ---------------------------------------------------------------------------

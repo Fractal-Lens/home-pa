@@ -190,6 +190,7 @@
 - **Context:** Technical error banners and extra UI retry buttons broke the calm conversational feel of the chat and duplicated logic with `message_id` deduplication.
 - **Decision:** Serve `ui.retry_offer` from `GET /api/auth-config` (cached in `localStorage` with an offline fallback). On network or `500/502/503/504` errors, `web/index.html` retains `pending = {text, message_id}` and shows `retry_offer` as an assistant bubble (re-shown after history reload while `pending` exists). Replying with a normalized YES word resends `pending.text` with `pending.message_id` without sending the yes word to the server; any other input or `400`/`409` clears `pending`.
 - **Consequence:** Failed sends recover naturally in conversation with zero extra buttons and zero risk of double-billing when combined with server-side `message_id` deduplication.
+- **Status update (2026-12-01):** Clarified under P21: `message_id` deduplication guarantees no new seat call on a resend after commit and exactly one committed turn, but if the seat succeeds and the local save fails before commit, a client retry invokes the seat a second time and provider billing in that case is unmeasured ("zero risk of double-billing" above overstates the guarantee).
 
 ---
 
