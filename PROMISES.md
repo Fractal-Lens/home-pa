@@ -1,4 +1,4 @@
-# Promise Index (P1–P37)
+# Promise Index (P1–P38)
 
 Every behavioral promise in SkeinLite is guarded by a real automated test in [`tests/test_promises.py`](tests/test_promises.py).
 
@@ -41,3 +41,4 @@ Every behavioral promise in SkeinLite is guarded by a real automated test in [`t
 | P35 | Auth runs behind a plug-in interface (`firebase` + `internet_identity` placeholder) with a SHA-256 `TokenCache`, live `ALLOWED_EMAILS` gate, and standalone redirect sign-in | `test_p35_pluggable_auth_token_cache_and_homescreen_signin` |
 | P36 | Review hardening: dedup resends never show stale errors, `skein: diagnostic` reads caller's own ledger usage, `remove_raw` is reference-counted, startup checks every session, JWT `exp` parses on identity-toolkit fallback, and sign-in/sign-out UI cleans up safely | `test_p36_review_fixes_stale_error_per_user_diag_safe_forget_startup_and_jwt_exp` |
 | P37 | Every model call is bounded (output token cap, verbosity/timeout env validation, capped-reply formatting, no retry on timeout, and `tool_choice="none"` on final tool round) | `test_p37_every_model_call_is_bounded` |
+| P38 | Long mode is per person and lasts one reply; read-only commands never wait; a resend never runs a turn twice; browser aborts `/api/chat` after 150 s into the retry flow | `test_p38_long_mode_and_read_only_commands_never_wait` |

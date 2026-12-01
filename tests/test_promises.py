@@ -5020,3 +5020,260 @@ def test_p37_every_model_call_is_bounded(
     assert tool_payloads[2].get("tool_choice") == "none"
     tools_json = [json.dumps(p["tools"], sort_keys=True) for p in tool_payloads]
     assert tools_json[0] == tools_json[1] == tools_json[2]
+
+
+# ---------------------------------------------------------------------------
+# P38. Long mode is per person and lasts one reply; read-only commands never wait
+# ---------------------------------------------------------------------------
+def test_p38_long_mode_and_read_only_commands_never_wait(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import time
+    from adapters.firebase_auth import (
+        FirebaseAuthGuard,
+        FirebaseWebConfig,
+        TokenVerificationError,
+        derive_user_session_id,
+    )
+
+    for var in (
+        "ALLOWED_EMAILS",
+        "ALLOWED_HOSTS",
+        "AUTH_PROVIDER",
+        "MAX_OUTPUT_TOKENS",
+        "LONG_OUTPUT_TOKENS",
+        "MODEL_VERBOSITY",
+        "MODEL_TIMEOUT_S",
+        "OPENAI_MODEL",
+        "OPENAI_SERVICE_TIER",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    secret = "p38-session-secret-0123456789abcdef"
+    monkeypatch.setenv("SESSION_SECRET", secret)
+    monkeypatch.setenv("ALLOWED_EMAILS", "alice@household.example,bob@household.example")
+
+    tokens_map = {
+        "tok_alice": {
+            "uid": "uid_p38_alice_1111",
+            "email": "alice@household.example",
+            "email_verified": True,
+        },
+        "tok_bob": {
+            "uid": "uid_p38_bob_2222",
+            "email": "bob@household.example",
+            "email_verified": True,
+        },
+    }
+
+    def _verify(tok: str) -> dict[str, Any]:
+        if tok in tokens_map:
+            return tokens_map[tok]
+        raise TokenVerificationError("invalid token")
+
+    guard = FirebaseAuthGuard(
+        allowed_emails=["alice@household.example", "bob@household.example"],
+        web_config=FirebaseWebConfig(
+            api_key="AIzaFake",
+            auth_domain="demo-proj.firebaseapp.com",
+            project_id="demo-proj",
+            app_id="1:1:web:1",
+        ),
+        token_verifier=_verify,
+    )
+    sid_alice = derive_user_session_id("uid_p38_alice_1111", secret)
+    sid_bob = derive_user_session_id("uid_p38_bob_2222", secret)
+
+    # 1. Invalid LONG_OUTPUT_TOKENS refuses startup.
+    monkeypatch.setenv("LONG_OUTPUT_TOKENS", "0")
+    with pytest.raises(ValueError, match="LONG_OUTPUT_TOKENS"):
+        web_app.create_server(
+            host="127.0.0.1",
+            port=0,
+            db_path=tmp_path / "p38_bad_long.sqlite3",
+            cartridge_path=CARTRIDGE_PATH,
+            auth_guard=guard,
+        )
+    monkeypatch.delenv("LONG_OUTPUT_TOKENS", raising=False)
+
+    # 2. Two-member live server setup (same pattern as P34).
+    db_path = tmp_path / "p38_live.sqlite3"
+    captured_payloads: list[dict[str, Any]] = []
+    seat_calls = {"n": 0}
+    fail_next = {"on": False}
+    hold_next = {"on": False}
+    entered_turn = threading.Event()
+    release_turn = threading.Event()
+
+    def _transport(url: str, headers: dict[str, str], payload: dict[str, Any]) -> dict[str, Any]:
+        seat_calls["n"] += 1
+        captured_payloads.append(json.loads(json.dumps(payload)))
+        if fail_next["on"]:
+            fail_next["on"] = False
+            return {"output": [], "usage": {"input_tokens": 100, "output_tokens": 0}}
+        if hold_next["on"]:
+            hold_next["on"] = False
+            entered_turn.set()
+            release_turn.wait(timeout=10.0)
+            return _ok_response("Held reply for Alice.")
+        return _ok_response(f"Reply #{seat_calls['n']}.")
+
+    tools = build_default_tool_registry(db_path=db_path, now_fn=lambda: FIXED_UTC)
+    seat = OpenAINarratorSeat(
+        api_key="sk-test-fake",
+        tool_registry=tools,
+        max_retries=0,
+        transport=_transport,
+        sleep_fn=lambda _: None,
+    )
+    server = web_app.create_server(
+        host="127.0.0.1",
+        port=0,
+        db_path=db_path,
+        cartridge_path=CARTRIDGE_PATH,
+        narrator_seat=seat,
+        tool_registry=tools,
+        auth_guard=guard,
+    )
+    srv_thread = threading.Thread(target=server.serve_forever, daemon=True)
+    srv_thread.start()
+    port = server.server_port
+
+    def _post(token: str, payload: dict[str, Any], timeout: float = 12.0) -> tuple[int, dict[str, Any]]:
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+        conn.request(
+            "POST",
+            "/api/chat",
+            body=json.dumps(payload).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "Host": f"127.0.0.1:{port}",
+                "Authorization": f"Bearer {token}",
+            },
+        )
+        resp = conn.getresponse()
+        data = json.loads(resp.read().decode("utf-8"))
+        conn.close()
+        return resp.status, data
+
+    try:
+        # 3. `skein: long` is not read_only; diagnostic, tools, notes, and commands are.
+        specs_by_name = {spec.name: spec for spec in server.commands.list_specs()}  # type: ignore[attr-defined]
+        assert specs_by_name["long"].read_only is False
+        assert specs_by_name["diagnostic"].read_only is True
+        assert specs_by_name["tools"].read_only is True
+        assert specs_by_name["notes"].read_only is True
+        assert specs_by_name["command"].read_only is True
+        assert "commands" in specs_by_name["command"].aliases
+
+        # 4. `skein: long` replies cleanly with zero seat calls, survives commands,
+        #    never leaks to Bob, applies 6000 to Alice's next turn only, and restores to 2000.
+        st_l, d_l = _post("tok_alice", {"message": "SKEIN: long"})
+        assert st_l == 200 and d_l["reply"] == "Next reply can run long."
+        assert seat_calls["n"] == 0
+
+        # A command after `skein: long` does not consume the mark.
+        st_n, _ = _post("tok_alice", {"message": "skein: notes"})
+        assert st_n == 200 and seat_calls["n"] == 0
+
+        # Bob's request in between carries the normal 2000 cap (never sees Alice's mark).
+        st_b, _ = _post("tok_bob", {"message": "Hi from Bob"})
+        assert st_b == 200 and seat_calls["n"] == 1
+        assert captured_payloads[-1]["max_output_tokens"] == 2000
+
+        # Alice's next chat request carries 6000.
+        st_a1, _ = _post("tok_alice", {"message": "Give me a detailed breakdown"})
+        assert st_a1 == 200 and seat_calls["n"] == 2
+        assert captured_payloads[-1]["max_output_tokens"] == 6000
+
+        # Alice's turn after that is back to 2000.
+        st_a2, _ = _post("tok_alice", {"message": "Thanks, quick follow-up"})
+        assert st_a2 == 200 and seat_calls["n"] == 3
+        assert captured_payloads[-1]["max_output_tokens"] == 2000
+
+        # Cap also resets to 2000 when a marked turn fails.
+        st_l2, d_l2 = _post("tok_alice", {"message": "skein: long"})
+        assert st_l2 == 200 and d_l2["reply"] == "Next reply can run long."
+        fail_next["on"] = True
+        st_fail, _ = _post("tok_alice", {"message": "This turn fails"})
+        assert st_fail == 502 and captured_payloads[-1]["max_output_tokens"] == 6000
+        st_after_fail, _ = _post("tok_alice", {"message": "After failed turn"})
+        assert st_after_fail == 200 and captured_payloads[-1]["max_output_tokens"] == 2000
+
+        # 5. While Alice's turn is held inside the fake seat, Bob's read-only commands
+        #    return within 2 seconds; a resend from Alice with the same message_id waits
+        #    and returns the saved reply with 1 seat call and 1 commit.
+        calls_before_hold = seat_calls["n"]
+        hold_next["on"] = True
+        first_res: dict[str, Any] = {}
+        resend_res: dict[str, Any] = {}
+
+        def _run_first() -> None:
+            st, body = _post(
+                "tok_alice",
+                {"message": "Slow turn from Alice", "message_id": "msg_p38_inflight"},
+            )
+            first_res["status"] = st
+            first_res["body"] = body
+
+        def _run_resend() -> None:
+            st, body = _post(
+                "tok_alice",
+                {"message": "Slow turn from Alice", "message_id": "msg_p38_inflight"},
+            )
+            resend_res["status"] = st
+            resend_res["body"] = body
+
+        t_first = threading.Thread(target=_run_first, daemon=True)
+        t_resend = threading.Thread(target=_run_resend, daemon=True)
+        t_first.start()
+        assert entered_turn.wait(timeout=5.0), "Alice's held turn never entered fake seat"
+
+        try:
+            t0 = time.monotonic()
+            st_bn, _ = _post("tok_bob", {"message": "skein: notes"}, timeout=5.0)
+            elapsed_notes = time.monotonic() - t0
+            assert st_bn == 200
+            assert elapsed_notes < 2.0, f"skein: notes blocked behind Alice's turn ({elapsed_notes:.2f}s)"
+
+            t1 = time.monotonic()
+            st_bd, d_bd = _post("tok_bob", {"message": "skein: diagnostic"}, timeout=5.0)
+            elapsed_diag = time.monotonic() - t1
+            assert st_bd == 200 and sid_bob in d_bd["reply"]
+            assert elapsed_diag < 2.0, f"skein: diagnostic blocked behind Alice's turn ({elapsed_diag:.2f}s)"
+
+            t_resend.start()
+            t_resend.join(timeout=0.15)
+            assert t_resend.is_alive(), "Resend with same message_id should wait for running turn"
+        finally:
+            release_turn.set()
+
+        t_first.join(timeout=5.0)
+        t_resend.join(timeout=5.0)
+        assert first_res == {"status": 200, "body": {"reply": "Held reply for Alice."}}
+        assert resend_res == {"status": 200, "body": {"reply": "Held reply for Alice."}}
+        assert seat_calls["n"] == calls_before_hold + 1
+    finally:
+        server.shutdown()
+        server.server_close()
+        srv_thread.join(timeout=2)
+
+    chk = SQLiteLedger(db_path)
+    try:
+        inflight_commits = [
+            e
+            for e in chk.read_all(sid_alice)
+            if e.event_type == "turn_committed" and e.payload.get("message_id") == "msg_p38_inflight"
+        ]
+        assert len(inflight_commits) == 1
+    finally:
+        chk.close()
+
+    # 6. Static check on web/index.html: aborts /api/chat after 150000 ms into the retry offer.
+    html = (REPO_ROOT / "web" / "index.html").read_text(encoding="utf-8")
+    assert "AbortController" in html
+    assert "150000" in html
+    assert "clearTimeout" in html
+    assert "signal: controller.signal" in html or "signal:" in html
+    assert "getRetryOffer()" in html
