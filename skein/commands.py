@@ -49,12 +49,19 @@ CommandHandler = Callable[[CommandContext], str]
 
 @dataclass(frozen=True)
 class CommandSpec:
-    """Declarative metadata for one registered local `skein:` command."""
+    """Declarative metadata for one registered local `skein:` command.
+
+    `read_only=True` means the command never writes to the ledger and never
+    changes shared state, so the web server may dispatch it before taking
+    `turn_lock`. Any command that starts writing (for example, saving its
+    readout to history) must drop `read_only` (leave it `False`).
+    """
 
     name: str
     handler: CommandHandler
     description: str = ""
     aliases: tuple[str, ...] = ()
+    read_only: bool = False
 
 
 def parse_command(raw_input: str) -> str | None:
@@ -225,6 +232,7 @@ class CommandRegistry:
         *,
         description: str = "",
         aliases: Sequence[str] = (),
+        read_only: bool = False,
     ) -> None:
         """Register an all-lowercase command name (single or multi-word) and optional aliases."""
         normalized = " ".join(name.strip().split())
@@ -248,11 +256,16 @@ class CommandRegistry:
             handler=handler,
             description=description.strip(),
             aliases=tuple(clean_aliases),
+            read_only=bool(read_only),
         )
         self._specs[normalized] = spec
         self._lookup[normalized] = spec
         for a in clean_aliases:
             self._lookup[a] = spec
+
+    def get_spec(self, command_name: str) -> CommandSpec | None:
+        """Look up a registered CommandSpec by canonical name or alias."""
+        return self._lookup.get(command_name)
 
     def list_commands(self) -> tuple[str, ...]:
         """Return all registered canonical command names in sorted order."""
@@ -291,21 +304,25 @@ def build_default_registry() -> CommandRegistry:
         "diagnostic",
         diagnostic_handler,
         description="Show active model config, session info, P0-P4 token breakdown, frozen hash, and last OpenAI usage.",
+        read_only=True,
     )
     registry.register(
         "tools",
         tools_handler,
         description="List every registered local/web tool and a one-line description of what it does.",
+        read_only=True,
     )
     registry.register(
         "notes",
         notes_handler,
         description="Show every saved list and its items replayed directly from the ledger.",
+        read_only=True,
     )
     registry.register(
         "command",
         commands_handler,
         description="List every available local skein: command and what it does.",
         aliases=("commands",),
+        read_only=True,
     )
     return registry

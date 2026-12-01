@@ -1,4 +1,4 @@
-# Promise Index (P1–P37)
+# Promise Index (P1–P38)
 
 Every behavioral promise in SkeinLite is guarded by a real automated test in [`tests/test_promises.py`](tests/test_promises.py).
 
@@ -24,7 +24,7 @@ Every behavioral promise in SkeinLite is guarded by a real automated test in [`t
 | P18 | Tool results and web text are untrusted data, live cartridge has no test markers, snapshot exporter blocks secrets, and HTTP 409 stays friendly | `test_p18_kernel_trust_boundary_live_cartridge_clean_secret_export_and_friendly_409` |
 | P19 | The repo ships the complete unmodified Apache 2.0 `LICENSE`, `NOTICE`, and `pyproject.toml` license-files | `test_p19_full_apache_license_and_notice_files` |
 | P20 | PWA static routes serve safely, `/api/*` sends `Cache-Control: no-store`, history paginates, and `sw.js` never caches `/api/` | `test_p20_pwa_assets_headers_no_store_and_history_pagination` |
-| P21 | A resent message with the same `message_id` is answered once, committed once, and billed once | `test_p21_resent_message_with_same_message_id_is_billed_and_committed_once` |
+| P21 | A resend with the same `message_id` after commit returns the saved reply with no new seat call, and exactly one turn commits (provider billing when the seat succeeds but the save fails is unmeasured) | `test_p21_resend_after_commit_returns_saved_reply_and_commits_once` |
 | P22 | Webpage fetching blocks SSRF redirects, non-global and IPv4-mapped IPv6 targets, and fails closed on DNS errors | `test_p22_webpage_ssrf_blocks_redirects_and_ipv4_mapped_ipv6` |
 | P23 | Missing emission tags never trigger a second paid call when fallback is on; `skein:` commands are case-insensitive and handle unknowns locally | `test_p23_no_second_call_for_untagged_fallback_and_forgiving_commands` |
 | P24 | `GET /api/history` never waits behind an in-flight turn, and seat errors remain scoped to their own request | `test_p24_history_never_waits_for_slow_turn_and_errors_stay_scoped` |
@@ -41,3 +41,4 @@ Every behavioral promise in SkeinLite is guarded by a real automated test in [`t
 | P35 | Auth runs behind a plug-in interface (`firebase` + `internet_identity` placeholder) with a SHA-256 `TokenCache`, live `ALLOWED_EMAILS` gate, and standalone redirect sign-in | `test_p35_pluggable_auth_token_cache_and_homescreen_signin` |
 | P36 | Review hardening: dedup resends never show stale errors, `skein: diagnostic` reads caller's own ledger usage, `remove_raw` is reference-counted, startup checks every session, JWT `exp` parses on identity-toolkit fallback, and sign-in/sign-out UI cleans up safely | `test_p36_review_fixes_stale_error_per_user_diag_safe_forget_startup_and_jwt_exp` |
 | P37 | Every model call is bounded (output token cap, verbosity/timeout env validation, capped-reply formatting, no retry on timeout, and `tool_choice="none"` on final tool round) | `test_p37_every_model_call_is_bounded` |
+| P38 | Long mode is per person and lasts one reply; read-only commands never wait; a resend never runs a turn twice; browser aborts `/api/chat` after 150 s into the retry flow | `test_p38_long_mode_and_read_only_commands_never_wait` |

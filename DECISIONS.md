@@ -36,6 +36,7 @@
 - **Summary:** `adapters/openai_seat.py` defaults to `gpt-6.1-terra`, `service_tier="default"` (Standard speed, overridable via `OPENAI_SERVICE_TIER`, overriding any project-level Fast default), `reasoning={"effort": "low"}` (no summary), `text={"verbosity": "medium"}`, and stateless `store: false` with refusal handling, empty/untagged live-reply guards, `<em>` shorthand unwrapping, and `Retry-After` / exponential backoff.
 - **Status update (2026-11-26):** Emission-tag retry behavior superseded by ADR-014 on 2026-11-26; OpenAI request packaging and explicit prompt caching updated by ADR-020 on 2026-11-26.
 - **Status update (2026-11-30):** Verbosity, output cap, timeout and timeout-retry behavior updated by ADR-027 on 2026-11-30.
+- **Status update (2026-12-01):** Production runs `gpt-6-luna` via `OPENAI_MODEL` in the server `.env` since 2026-12-01 (decided 2026-11-27 after hand testing); the code default stays `gpt-6.1-terra` until a later ADR changes it together with the tests that pin it.
 
 ---
 
@@ -190,6 +191,7 @@
 - **Context:** Technical error banners and extra UI retry buttons broke the calm conversational feel of the chat and duplicated logic with `message_id` deduplication.
 - **Decision:** Serve `ui.retry_offer` from `GET /api/auth-config` (cached in `localStorage` with an offline fallback). On network or `500/502/503/504` errors, `web/index.html` retains `pending = {text, message_id}` and shows `retry_offer` as an assistant bubble (re-shown after history reload while `pending` exists). Replying with a normalized YES word resends `pending.text` with `pending.message_id` without sending the yes word to the server; any other input or `400`/`409` clears `pending`.
 - **Consequence:** Failed sends recover naturally in conversation with zero extra buttons and zero risk of double-billing when combined with server-side `message_id` deduplication.
+- **Status update (2026-12-01):** Clarified under P21: `message_id` deduplication guarantees no new seat call on a resend after commit and exactly one committed turn, but if the seat succeeds and the local save fails before commit, a client retry invokes the seat a second time and provider billing in that case is unmeasured ("zero risk of double-billing" above overstates the guarantee).
 
 ---
 
@@ -236,3 +238,12 @@
 - **Context:** Before Block 16a, OpenAI calls had no output cap, verbosity was fixed in code, the per-call timeout was 60 seconds, and any failure, including a timeout, was retried once. A timed-out request may already be running and billed, so a retry could bill twice.
 - **Decision:** Every `/v1/responses` call carries `max_output_tokens` (default 2000, env `MAX_OUTPUT_TOKENS`; reasoning tokens count toward it), the verbosity from `MODEL_VERBOSITY` (`low` | `medium` | `high`, default `medium`) and a 120-second timeout (env `MODEL_TIMEOUT_S`). An invalid value for any of the three refuses startup. A reply that hits the cap keeps the text that arrived, drops an unclosed opening tag, ends with the harness-written line "(I stopped there — say "continue" for more.)" and is never re-sent for a missing closing tag; a capped reply with no text is a model error and commits nothing. Timeouts are never retried, whether they happen while connecting or while waiting for or reading the answer. The brief asked only for read timeouts; the Step 4 review accepted the stricter rule as the safe direction. Other connection errors and HTTP 429/500/502/503/504 keep their single retry. The last allowed tool round sends `tool_choice: "none"` with an unchanged tools list, so the model must answer and the cached prefix holds.
 - **Consequence:** Every call is bounded in length and time, and a timed-out call is never paid for twice. A connect timeout that a retry might have rescued now shows the PWA's retry offer instead (ADR-022). Long answers need "continue", or `skein: long` once Block 16b lands. Guarded by P37 (`test_p37_every_model_call_is_bounded`). The code default model is unchanged (ADR-004).
+
+---
+
+## ADR-028 — Long Mode, Lock-Free Read-Only Commands and a Browser Wait Limit
+- **Date:** 2026-12-01
+- **Status:** `Achieved`
+- **Context:** Block 16a capped every reply, so some answers need more room on request. Every `skein:` command waited behind the global `turn_lock`, so one member's slow reply also held up another member's instant readouts. The browser waited on a stuck request with no limit.
+- **Decision:** `skein: long` raises the caller's cap to `LONG_OUTPUT_TOKENS` (default 6000) for their next chat turn only, restored whether the turn succeeds or fails; other members never see it. Commands marked `read_only` (they never write to the ledger or change shared state: `diagnostic`, `tools`, `notes`, `commands`) run before `turn_lock` on their own ledger connection; everything else stays inside the lock, and a command that starts writing must drop `read_only`. The PWA gives up on `/api/chat` after 150 seconds and shows the ADR-022 retry offer with the same `message_id`.
+- **Consequence:** Readouts answer at once during another member's turn. A turn with several tool rounds can outlast the browser's wait; replying yes resends the same `message_id`, which waits for the running turn and returns its saved reply without a second model call. Guarded by P38.

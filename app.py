@@ -61,12 +61,14 @@ from skein import (
     build_default_registry,
     build_default_tool_registry,
     load_cartridge,
+    parse_command,
 )
 
 DEFAULT_CARTRIDGE = REPO_ROOT / "cartridges" / "pa_v1" / "blueprint.xml"
 DEFAULT_DB = REPO_ROOT / "pa_chat.sqlite3"
 DEFAULT_ENV = REPO_ROOT / ".env"
 DEFAULT_SESSION = "sess_local_pa_default"
+DEFAULT_LONG_OUTPUT_TOKENS = 6000
 WEB_DIR = REPO_ROOT / "web"
 WEB_INDEX = WEB_DIR / "index.html"
 WEB_MANIFEST = WEB_DIR / "manifest.webmanifest"
@@ -120,6 +122,24 @@ def _read_history(db_path: Path, cartridge_path: Path, session_id: str) -> list[
         ledger.close()
 
 
+def _parse_long_output_tokens() -> int:
+    """Parse env `LONG_OUTPUT_TOKENS` (positive whole number; default 6000)."""
+    raw = os.environ.get("LONG_OUTPUT_TOKENS", "").strip()
+    if not raw:
+        return DEFAULT_LONG_OUTPUT_TOKENS
+    try:
+        parsed = int(raw)
+    except ValueError as exc:
+        raise ValueError(
+            f"Invalid LONG_OUTPUT_TOKENS={raw!r}; expected a positive whole number"
+        ) from exc
+    if parsed <= 0:
+        raise ValueError(
+            f"Invalid LONG_OUTPUT_TOKENS={raw!r}; expected a positive whole number"
+        )
+    return parsed
+
+
 def create_server(
     *,
     host: str = "127.0.0.1",
@@ -140,6 +160,7 @@ def create_server(
     token_cache: TokenCache | None = None,
 ) -> ThreadingHTTPServer:
     """Create a thread-safe HTTP server wired to SkeinEngine, SQLite, and pluggable auth."""
+    long_output_tokens = _parse_long_output_tokens()
     bind_host = host.strip().lower()
     is_loopback = bind_host in _LOOPBACK_HOSTS
 
@@ -264,6 +285,18 @@ def create_server(
         else OpenAINarratorSeat(allow_untagged_fallback=True, tool_registry=tools)
     )
     commands = command_registry if command_registry is not None else build_default_registry()
+    long_next_sessions: set[str] = set()
+    if "long" not in commands.list_commands():
+        def _long_handler(ctx: CommandContext) -> str:
+            long_next_sessions.add(ctx.session_id)
+            return "Next reply can run long."
+
+        commands.register(
+            "long",
+            _long_handler,
+            description="Raise the output token cap for your next chat reply.",
+            read_only=False,
+        )
     html_bytes = WEB_INDEX.read_bytes()
     manifest_bytes = WEB_MANIFEST.read_bytes()
     sw_bytes = WEB_SW.read_bytes()
@@ -543,6 +576,33 @@ def create_server(
             api_error: str | None = None
             try:
                 _ensure_session_ready(active_session)
+
+                parsed_cmd = parse_command(user_message)
+                if parsed_cmd is not None:
+                    cmd_spec = commands.get_spec(parsed_cmd)
+                    if cmd_spec is None or cmd_spec.read_only:
+                        ro_ledger = SQLiteLedger(db_path)
+                        try:
+                            ro_engine = SkeinEngine(
+                                cartridge,
+                                ro_ledger,
+                                narrator_seat=seat,
+                                tool_registry=tools,
+                            )
+                            cmd_result = commands.dispatch(
+                                user_message,
+                                CommandContext(
+                                    engine=ro_engine,
+                                    session_id=active_session,
+                                    seat=seat,
+                                ),
+                            )
+                        finally:
+                            ro_ledger.close()
+                        if cmd_result is not None:
+                            self._send_json(HTTPStatus.OK, {"reply": cmd_result.output})
+                            return
+
                 with turn_lock:
                     ledger = SQLiteLedger(db_path)
                     try:
@@ -560,27 +620,43 @@ def create_server(
                             self._send_json(HTTPStatus.OK, {"reply": cmd_result.output})
                             return
 
-                        if hasattr(seat, "last_error"):
+                        use_long = active_session in long_next_sessions
+                        if use_long:
+                            long_next_sessions.discard(active_session)
+                        prev_max_output_tokens = getattr(seat, "max_output_tokens", None)
+                        did_override_cap = False
+                        if use_long and hasattr(seat, "max_output_tokens"):
                             try:
-                                seat.last_error = None
+                                seat.max_output_tokens = long_output_tokens
+                                did_override_cap = True
                             except (AttributeError, TypeError):
                                 pass
 
-                        if clean_msg_id is not None:
-                            outcome = engine.run_turn(
-                                active_session,
-                                user_message,
-                                message_id=clean_msg_id,
+                        try:
+                            if hasattr(seat, "last_error"):
+                                try:
+                                    seat.last_error = None
+                                except (AttributeError, TypeError):
+                                    pass
+
+                            if clean_msg_id is not None:
+                                outcome = engine.run_turn(
+                                    active_session,
+                                    user_message,
+                                    message_id=clean_msg_id,
+                                )
+                            else:
+                                outcome = engine.run_turn(active_session, user_message)
+                            # Only report api_error if the model actually ran this request
+                            # (dedup resends and ingress errors never call the seat).
+                            api_error = (
+                                getattr(seat, "last_error", None)
+                                if outcome.viewport is not None
+                                else None
                             )
-                        else:
-                            outcome = engine.run_turn(active_session, user_message)
-                        # Only report api_error if the model actually ran this request
-                        # (dedup resends and ingress errors never call the seat).
-                        api_error = (
-                            getattr(seat, "last_error", None)
-                            if outcome.viewport is not None
-                            else None
-                        )
+                        finally:
+                            if did_override_cap:
+                                seat.max_output_tokens = prev_max_output_tokens
                     finally:
                         ledger.close()
             except SkeinIntegrityError as exc:
@@ -603,6 +679,7 @@ def create_server(
 
     server = ThreadingHTTPServer((host, port), ChatHandler)
     server.token_cache = cache  # type: ignore[attr-defined]
+    server.commands = commands  # type: ignore[attr-defined]
     return server
 
 
