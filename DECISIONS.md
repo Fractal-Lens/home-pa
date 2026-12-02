@@ -173,6 +173,7 @@
 - **Context:** Passing `P0–P3` via `instructions` and `P4` as one monolithic string missed explicit cache breakpoints on models supporting explicit prompt caching.
 - **Decision:** In `adapters/openai_seat.py` (without changing `skein/`), stop sending `instructions`; send `P0–P3` as `input[0]` (`role="developer"`) and split `P4` into `input[1]` (`role="user"`) `input_text` blocks at completed-turn boundaries (verifying `"".join(blocks) == moving_half`). When enabled (`OPENAI_CACHE_MARKERS=auto|on|off`, `auto` -> `gpt-6*`/`gpt-5.6*`; `OPENAI_CACHE_TTL=30m|12h`, default `30m`), send `prompt_cache_options` and place `prompt_cache_breakpoint` on the developer block and the last two completed turns only (never on the live tail or tool replay items), while keeping `prompt_cache_key`. Keep SkeinLite optimized for OpenAI; other providers or OpenRouter get their own `NarratorSeat` adapter files with provider-specific caching rules.
 - **Consequence:** Maximizes OpenAI prompt-cache hit stability across consecutive turns and tool loops while preserving a clean provider seam at `NarratorSeat`.
+- **Status update (2026-12-01):** Packaging changed by ADR-029 (one user message per finished exchange, tail last, markers at message ends) after F13 showed history cache reads never hit; P31 corrected to match in its own commit.
 
 ---
 

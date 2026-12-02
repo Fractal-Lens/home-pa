@@ -3585,14 +3585,17 @@ def test_p31_openai_developer_packaging_turn_blocks_and_cache_markers(
             "prompt_cache_breakpoint": {"mode": "explicit"},
         }
 
-        # input[1] is user message with P4 blocks whose join == moving_half byte-for-byte.
-        user_msg = body["input"][1]
-        assert user_msg["role"] == "user"
-        blocks = user_msg["content"]
-        assert all(b["type"] == "input_text" for b in blocks)
+        # input[1:] are user messages: one per finished exchange, then the live tail last.
+        user_msgs = body["input"][1:]
+        assert all(m["role"] == "user" for m in user_msgs)
+        assert all(
+            len(m["content"]) == 1 and m["content"][0]["type"] == "input_text"
+            for m in user_msgs
+        )
+        blocks = [m["content"][0] for m in user_msgs]
         assert "".join(b["text"] for b in blocks) == out.viewport.moving_half.decode("utf-8")
 
-        # Live tail (last block) is NEVER marked.
+        # Live tail (last message) is NEVER marked.
         assert "prompt_cache_breakpoint" not in blocks[-1]
         if idx > 1:
             assert blocks[0]["text"].startswith("<p4><recent_turns>")
@@ -3602,20 +3605,20 @@ def test_p31_openai_developer_packaging_turn_blocks_and_cache_markers(
             i for i, b in enumerate(blocks) if b.get("prompt_cache_breakpoint") == {"mode": "explicit"}
         ]
         if idx == 1:
-            # Turn 1: 0 completed turns -> only developer block marked.
-            assert len(blocks) == 1
+            # Turn 1: 0 finished exchanges -> [developer, tail]; only developer block marked.
+            assert len(user_msgs) == 1
             assert marked_user_indices == []
         elif idx == 2:
-            # Turn 2: 1 completed turn -> developer + block 0 marked.
-            assert len(blocks) == 2
+            # Turn 2: 1 finished exchange -> developer + exchange 1 marked.
+            assert len(user_msgs) == 2
             assert marked_user_indices == [0]
         elif idx == 3:
-            # Turn 3: 2 completed turns -> developer + blocks 0, 1 marked.
-            assert len(blocks) == 3
+            # Turn 3: 2 finished exchanges -> developer + exchanges 1 and 2 marked.
+            assert len(user_msgs) == 3
             assert marked_user_indices == [0, 1]
         elif idx == 4:
-            # Turn 4: 3 completed turns -> developer + last two completed turns (blocks 1, 2) marked.
-            assert len(blocks) == 4
+            # Turn 4: 3 finished exchanges -> developer + last two exchanges (2 and 3) marked.
+            assert len(user_msgs) == 4
             assert marked_user_indices == [1, 2]
 
     # 2. Markers OFF (explicit off and auto on non-gpt-6/gpt-5.6 model): same layout, zero marker fields.
@@ -3648,9 +3651,14 @@ def test_p31_openai_developer_packaging_turn_blocks_and_cache_markers(
         assert "prompt_cache_options" not in body_off
         assert "prompt_cache_breakpoint" not in json.dumps(body_off)
         assert body_off["input"][0]["role"] == "developer"
-        assert len(body_off["input"][1]["content"]) == 2
+        user_msgs_off = body_off["input"][1:]
+        assert len(user_msgs_off) == 2
+        assert all(
+            m["role"] == "user" and len(m["content"]) == 1 and m["content"][0]["type"] == "input_text"
+            for m in user_msgs_off
+        )
         assert t2_off.viewport is not None
-        assert "".join(b["text"] for b in body_off["input"][1]["content"]) == (
+        assert "".join(m["content"][0]["text"] for m in user_msgs_off) == (
             t2_off.viewport.moving_half.decode("utf-8")
         )
 
@@ -3714,10 +3722,11 @@ def test_p31_openai_developer_packaging_turn_blocks_and_cache_markers(
 
     assert len(tool_captured) == 3
     round_a, round_b = tool_captured[1], tool_captured[2]
-    assert round_a["input"][0] == round_b["input"][0]
-    assert round_a["input"][1] == round_b["input"][1]
+    assert len(round_a["input"]) == 3  # developer + 1 finished exchange + tail
+    assert round_a["input"][:3] == round_b["input"][:3]
     # No extra markers added on tool replay/output items in round_b.
-    for extra_item in round_b["input"][2:]:
+    assert len(round_b["input"]) > 3
+    for extra_item in round_b["input"][3:]:
         assert "prompt_cache_breakpoint" not in json.dumps(extra_item)
 
 
