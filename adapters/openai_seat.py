@@ -10,11 +10,11 @@ Zero third-party dependencies (stdlib urllib + json only) so `py app.py` and
   `OPENAI_SERVICE_TIER`, overriding any project-level Fast default),
   `reasoning={"effort": "low"}` (no summary), and `text={"verbosity": "medium"}`
 - Sends frozen half (P0-P3) as `input[0]` (`role="developer"`, one `input_text` block)
-- Sends moving half (P4) as `input[1]` (`role="user"`, split into `input_text` blocks
-  at completed-turn boundaries)
+- Sends moving half (P4) as `input[1:]` (`role="user"`, one message with one `input_text`
+  block per finished exchange, followed by the live tail alone as the final user message)
 - Adds explicit prompt-cache markers (`prompt_cache_options` + `prompt_cache_breakpoint`
-  on the developer block and the last two completed-turn blocks) when supported
-  (`OPENAI_CACHE_MARKERS=auto|on|off`, `OPENAI_CACHE_TTL=30m|12h`)
+  on the developer block and the last two finished exchange messages, always at a message end)
+  when supported (`OPENAI_CACHE_MARKERS=auto|on|off`, `OPENAI_CACHE_TTL=30m|12h`)
 - Always sets `store: false` so Skein's ledger stays the sole source of truth
 - Supports stateless function-tool loops (`function_call` -> local ToolRegistry
   -> `function_call_output`) while keeping developer, history, and `tools` 100% frozen across rounds
@@ -475,7 +475,7 @@ class OpenAINarratorSeat:
         return None
 
     def narrate(self, viewport: Viewport) -> str:
-        """Send P0-P3 as `developer` input[0] and P4 as `user` input[1] blocks; return emission text."""
+        """Send P0-P3 as `developer` input[0] and P4 as per-exchange `user` messages plus tail; return emission text."""
         return self.narrate_with_tools(viewport, self.tool_registry)
 
     def narrate_with_tools(
@@ -507,7 +507,12 @@ class OpenAINarratorSeat:
             if self.use_cache_markers
             else set()
         )
-        user_blocks: list[dict[str, Any]] = []
+        input_items: list[dict[str, Any]] = [
+            {
+                "role": "developer",
+                "content": [dev_block],
+            }
+        ]
         for idx, text in enumerate(p4_blocks):
             block: dict[str, Any] = {
                 "type": "input_text",
@@ -515,18 +520,12 @@ class OpenAINarratorSeat:
             }
             if idx in marked_indices:
                 block["prompt_cache_breakpoint"] = {"mode": "explicit"}
-            user_blocks.append(block)
-
-        input_items: list[dict[str, Any]] = [
-            {
-                "role": "developer",
-                "content": [dev_block],
-            },
-            {
-                "role": "user",
-                "content": user_blocks,
-            },
-        ]
+            input_items.append(
+                {
+                    "role": "user",
+                    "content": [block],
+                }
+            )
 
         total_in = 0
         total_cached = 0

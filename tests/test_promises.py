@@ -3585,14 +3585,17 @@ def test_p31_openai_developer_packaging_turn_blocks_and_cache_markers(
             "prompt_cache_breakpoint": {"mode": "explicit"},
         }
 
-        # input[1] is user message with P4 blocks whose join == moving_half byte-for-byte.
-        user_msg = body["input"][1]
-        assert user_msg["role"] == "user"
-        blocks = user_msg["content"]
-        assert all(b["type"] == "input_text" for b in blocks)
+        # input[1:] are user messages: one per finished exchange, then the live tail last.
+        user_msgs = body["input"][1:]
+        assert all(m["role"] == "user" for m in user_msgs)
+        assert all(
+            len(m["content"]) == 1 and m["content"][0]["type"] == "input_text"
+            for m in user_msgs
+        )
+        blocks = [m["content"][0] for m in user_msgs]
         assert "".join(b["text"] for b in blocks) == out.viewport.moving_half.decode("utf-8")
 
-        # Live tail (last block) is NEVER marked.
+        # Live tail (last message) is NEVER marked.
         assert "prompt_cache_breakpoint" not in blocks[-1]
         if idx > 1:
             assert blocks[0]["text"].startswith("<p4><recent_turns>")
@@ -3602,20 +3605,20 @@ def test_p31_openai_developer_packaging_turn_blocks_and_cache_markers(
             i for i, b in enumerate(blocks) if b.get("prompt_cache_breakpoint") == {"mode": "explicit"}
         ]
         if idx == 1:
-            # Turn 1: 0 completed turns -> only developer block marked.
-            assert len(blocks) == 1
+            # Turn 1: 0 finished exchanges -> [developer, tail]; only developer block marked.
+            assert len(user_msgs) == 1
             assert marked_user_indices == []
         elif idx == 2:
-            # Turn 2: 1 completed turn -> developer + block 0 marked.
-            assert len(blocks) == 2
+            # Turn 2: 1 finished exchange -> developer + exchange 1 marked.
+            assert len(user_msgs) == 2
             assert marked_user_indices == [0]
         elif idx == 3:
-            # Turn 3: 2 completed turns -> developer + blocks 0, 1 marked.
-            assert len(blocks) == 3
+            # Turn 3: 2 finished exchanges -> developer + exchanges 1 and 2 marked.
+            assert len(user_msgs) == 3
             assert marked_user_indices == [0, 1]
         elif idx == 4:
-            # Turn 4: 3 completed turns -> developer + last two completed turns (blocks 1, 2) marked.
-            assert len(blocks) == 4
+            # Turn 4: 3 finished exchanges -> developer + last two exchanges (2 and 3) marked.
+            assert len(user_msgs) == 4
             assert marked_user_indices == [1, 2]
 
     # 2. Markers OFF (explicit off and auto on non-gpt-6/gpt-5.6 model): same layout, zero marker fields.
@@ -3648,9 +3651,14 @@ def test_p31_openai_developer_packaging_turn_blocks_and_cache_markers(
         assert "prompt_cache_options" not in body_off
         assert "prompt_cache_breakpoint" not in json.dumps(body_off)
         assert body_off["input"][0]["role"] == "developer"
-        assert len(body_off["input"][1]["content"]) == 2
+        user_msgs_off = body_off["input"][1:]
+        assert len(user_msgs_off) == 2
+        assert all(
+            m["role"] == "user" and len(m["content"]) == 1 and m["content"][0]["type"] == "input_text"
+            for m in user_msgs_off
+        )
         assert t2_off.viewport is not None
-        assert "".join(b["text"] for b in body_off["input"][1]["content"]) == (
+        assert "".join(m["content"][0]["text"] for m in user_msgs_off) == (
             t2_off.viewport.moving_half.decode("utf-8")
         )
 
@@ -3714,10 +3722,11 @@ def test_p31_openai_developer_packaging_turn_blocks_and_cache_markers(
 
     assert len(tool_captured) == 3
     round_a, round_b = tool_captured[1], tool_captured[2]
-    assert round_a["input"][0] == round_b["input"][0]
-    assert round_a["input"][1] == round_b["input"][1]
+    assert len(round_a["input"]) == 3  # developer + 1 finished exchange + tail
+    assert round_a["input"][:3] == round_b["input"][:3]
     # No extra markers added on tool replay/output items in round_b.
-    for extra_item in round_b["input"][2:]:
+    assert len(round_b["input"]) > 3
+    for extra_item in round_b["input"][3:]:
         assert "prompt_cache_breakpoint" not in json.dumps(extra_item)
 
 
@@ -5338,3 +5347,222 @@ def test_p38_long_mode_and_read_only_commands_never_wait(
     assert "clearTimeout" in html
     assert "signal: controller.signal" in html or "signal:" in html
     assert "getRetryOffer()" in html
+
+
+# ---------------------------------------------------------------------------
+# P39. History sent one user message per finished exchange for cache reads
+# ---------------------------------------------------------------------------
+def test_p39_history_is_sent_one_message_per_exchange_so_cache_reads_hit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("OPENAI_MODEL", raising=False)
+    monkeypatch.delenv("OPENAI_SERVICE_TIER", raising=False)
+    monkeypatch.delenv("OPENAI_CACHE_MARKERS", raising=False)
+    monkeypatch.delenv("OPENAI_CACHE_TTL", raising=False)
+
+    cartridge = load_cartridge(CARTRIDGE_PATH)
+
+    def _norm_items(items: list[dict[str, Any]]) -> list[tuple[str, list[str]]]:
+        return [
+            (item["role"], [part["text"] for part in item["content"]])
+            for item in items
+        ]
+
+    # 1. Markers ON (default model), 5 turns in one session.
+    captured: list[dict[str, Any]] = []
+
+    def tracking_transport(url: str, headers: dict[str, str], payload: dict[str, Any]) -> dict[str, Any]:
+        captured.append(payload)
+        return _ok_response(f"Reply #{len(captured)}")
+
+    ledger = SQLiteLedger(":memory:")
+    seat = OpenAINarratorSeat(api_key="sk-test-fake", transport=tracking_transport)
+    engine = SkeinEngine(cartridge, ledger, narrator_seat=seat)
+    sid = "sess_p39_exchanges_012345"
+    try:
+        outcomes = [
+            engine.run_turn(sid, f"Prompt {k}", now_utc=FIXED_UTC)
+            for k in range(1, 6)
+        ]
+    finally:
+        ledger.close()
+
+    assert len(captured) == 5
+
+    for k, (out, body) in enumerate(zip(outcomes, captured), start=1):
+        assert out.viewport is not None
+        items = body["input"]
+        moving_bytes = out.viewport.moving_half
+        moving_text = moving_bytes.decode("utf-8")
+
+        # input[0]: developer, one input_text block equal to frozen_half, marked.
+        dev_msg = items[0]
+        assert dev_msg["role"] == "developer"
+        assert len(dev_msg["content"]) == 1
+        assert dev_msg["content"][0] == {
+            "type": "input_text",
+            "text": out.viewport.frozen_half.decode("utf-8"),
+            "prompt_cache_breakpoint": {"mode": "explicit"},
+        }
+
+        if k == 1:
+            # Turn 1 (no finished exchanges): [developer, tail].
+            assert len(items) == 2
+            tail = items[1]
+            assert tail["role"] == "user"
+            assert tail["content"] == [{"type": "input_text", "text": moving_text}]
+        else:
+            # Turn k >= 2: developer + (k - 1) exchange messages + 1 tail message.
+            assert len(items) == k + 1, (
+                f"Turn {k}: expected {k + 1} input items (developer + {k - 1} exchanges + tail), "
+                f"got {len(items)}"
+            )
+            for user_msg in items[1:]:
+                assert user_msg["role"] == "user"
+                assert len(user_msg["content"]) == 1
+                assert user_msg["content"][0]["type"] == "input_text"
+
+            assert items[1]["content"][0]["text"].startswith("<p4><recent_turns>")
+            tail_text = items[-1]["content"][0]["text"]
+            assert tail_text.startswith("</recent_turns>")
+            assert tail_text.endswith("</p4>")
+
+        # Joined user texts equal moving_half byte for byte on every turn.
+        joined_user_bytes = "".join(
+            part["text"] for msg in items[1:] for part in msg["content"]
+        ).encode("utf-8")
+        assert joined_user_bytes == moving_bytes
+
+        # Markers: every marked block is the only (and last) block of its message; total <= 3; tail unmarked.
+        assert "prompt_cache_breakpoint" not in json.dumps(items[-1])
+        marked_msg_indices: list[int] = []
+        total_markers = 0
+        for msg_idx, msg in enumerate(items):
+            content = msg["content"]
+            for part_idx, part in enumerate(content):
+                if "prompt_cache_breakpoint" in part:
+                    assert part["prompt_cache_breakpoint"] == {"mode": "explicit"}
+                    assert len(content) == 1 and part_idx == len(content) - 1
+                    marked_msg_indices.append(msg_idx)
+                    total_markers += 1
+
+        assert total_markers <= 3
+        if k == 1:
+            expected_marked = [0]
+        elif k == 2:
+            expected_marked = [0, 1]
+        elif k == 3:
+            expected_marked = [0, 1, 2]
+        else:
+            expected_marked = [0, k - 2, k - 1]
+        assert marked_msg_indices == expected_marked
+
+        # Append-only across turns & read point kept from previous turn.
+        if k >= 2:
+            prev_items = captured[k - 2]["input"]
+            prev_before_tail = _norm_items(prev_items[:-1])
+            curr_before_tail = _norm_items(items[:-1])
+            assert len(curr_before_tail) == len(prev_before_tail) + 1
+            assert curr_before_tail[:-1] == prev_before_tail
+
+            prev_marked_exchanges = [
+                idx
+                for idx in range(1, len(prev_items) - 1)
+                if "prompt_cache_breakpoint" in prev_items[idx]["content"][-1]
+            ]
+            if prev_marked_exchanges:
+                last_prev_marked_idx = prev_marked_exchanges[-1]
+                assert items[last_prev_marked_idx]["content"][-1].get("prompt_cache_breakpoint") == {
+                    "mode": "explicit"
+                }
+
+    # 2. Markers OFF (explicit off and auto on gpt-4.1): same per-exchange layout, zero marker fields.
+    for cfg in (
+        {"model": "gpt-6.1-terra", "cache_markers": "off"},
+        {"model": "gpt-4.1", "cache_markers": "auto"},
+    ):
+        off_captured: list[dict[str, Any]] = []
+
+        def off_transport(url: str, headers: dict[str, str], payload: dict[str, Any]) -> dict[str, Any]:
+            off_captured.append(payload)
+            return _ok_response("No markers.")
+
+        off_ledger = SQLiteLedger(":memory:")
+        off_seat = OpenAINarratorSeat(
+            api_key="sk-test-fake",
+            model=cfg["model"],
+            cache_markers=cfg["cache_markers"],
+            transport=off_transport,
+        )
+        off_eng = SkeinEngine(cartridge, off_ledger, narrator_seat=off_seat)
+        try:
+            off_eng.run_turn("sess_p39_off_012345678", "Turn one", now_utc=FIXED_UTC)
+            off_eng.run_turn("sess_p39_off_012345678", "Turn two", now_utc=FIXED_UTC)
+            t3_off = off_eng.run_turn("sess_p39_off_012345678", "Turn three", now_utc=FIXED_UTC)
+        finally:
+            off_ledger.close()
+
+        body_off = off_captured[2]
+        assert "prompt_cache_options" not in body_off
+        assert "prompt_cache_breakpoint" not in json.dumps(body_off)
+        items_off = body_off["input"]
+        assert len(items_off) == 4  # developer + 2 exchanges + tail
+        assert items_off[0]["role"] == "developer"
+        for msg in items_off[1:]:
+            assert msg["role"] == "user"
+            assert len(msg["content"]) == 1
+            assert msg["content"][0]["type"] == "input_text"
+        assert t3_off.viewport is not None
+        assert "".join(m["content"][0]["text"] for m in items_off[1:]).encode("utf-8") == (
+            t3_off.viewport.moving_half
+        )
+
+    # 3. Tool loop: every round sends identical developer, exchange, and tail messages;
+    #    replay and function_call_output items carry no markers.
+    tool_captured: list[dict[str, Any]] = []
+
+    def tool_loop_transport(url: str, headers: dict[str, str], payload: dict[str, Any]) -> dict[str, Any]:
+        tool_captured.append(payload)
+        if len(tool_captured) == 1:
+            return _ok_response("Turn 1 complete.")
+        if len(tool_captured) == 2:
+            return {
+                "output": [
+                    {
+                        "type": "reasoning",
+                        "id": "rs_p39_1",
+                        "encrypted_content": "enc_p39_blob",
+                        "summary": [],
+                    },
+                    {
+                        "type": "function_call",
+                        "call_id": "p39_tc_1",
+                        "name": "save_note",
+                        "arguments": json.dumps({"list_name": "groceries", "item": "Apples"}),
+                    },
+                ],
+                "usage": {"input_tokens": 300, "output_tokens": 12, "input_tokens_details": {"cached_tokens": 0}},
+            }
+        return _ok_response("Saved Apples.")
+
+    tl_ledger = SQLiteLedger(":memory:")
+    tl_tools = build_default_tool_registry(now_fn=lambda: FIXED_UTC)
+    tl_seat = OpenAINarratorSeat(
+        api_key="sk-test-fake",
+        tool_registry=tl_tools,
+        transport=tool_loop_transport,
+    )
+    tl_eng = SkeinEngine(cartridge, tl_ledger, narrator_seat=tl_seat, tool_registry=tl_tools)
+    try:
+        tl_eng.run_turn("sess_p39_tools_0123456", "First turn", now_utc=FIXED_UTC)
+        tl_eng.run_turn("sess_p39_tools_0123456", "Save Apples", now_utc=FIXED_UTC)
+    finally:
+        tl_ledger.close()
+
+    assert len(tool_captured) == 3
+    round_a, round_b = tool_captured[1], tool_captured[2]
+    assert len(round_a["input"]) == 3  # developer + exchange 1 + tail
+    assert round_b["input"][:3] == round_a["input"][:3]
+    assert len(round_b["input"]) > 3
+    for extra_item in round_b["input"][3:]:
+        assert "prompt_cache_breakpoint" not in json.dumps(extra_item)

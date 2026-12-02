@@ -1,4 +1,4 @@
-# Promise Index (P1–P38)
+# Promise Index (P1–P39)
 
 Every behavioral promise in SkeinLite is guarded by a real automated test in [`tests/test_promises.py`](tests/test_promises.py).
 
@@ -34,7 +34,7 @@ Every behavioral promise in SkeinLite is guarded by a real automated test in [`t
 | P28 | Every committed turn records inline numeric token usage (including `cache_write_tokens`), and `usage_report.py` totals daily tokens and cost | `test_p28_every_turn_records_usage_and_usage_report_totals_correctly` |
 | P29 | P4 carries local date, weekday, time, timezone, and `since_last_message` below `</recent_turns>`, and past turns keep immutable `at=` timestamps | `test_p29_p4_clock_fields_elapsed_time_and_timestamped_turns` |
 | P30 | Active history holds up to 30 turns, evicts 10 turns at a time (`T=31`, `T=41`) or earlier under the 30k-token cap, with single-turn fallback | `test_p30_chunked_history_eviction_size_cap_and_giant_turn_fallback` |
-| P31 | OpenAI requests send `P0–P3` in a `developer` message, slice `P4` at turn boundaries, and place explicit cache markers on the developer block and last two turns | `test_p31_openai_developer_packaging_turn_blocks_and_cache_markers` |
+| P31 | OpenAI requests send P0–P3 in a developer message, history as one user message per finished exchange with the live tail last, and explicit cache markers on the developer block and the last two exchanges | `test_p31_openai_developer_packaging_turn_blocks_and_cache_markers` |
 | P32 | Live cartridge v1.9.0 includes `r_plain_text`, `r_time`, updated window rules, and `retry_offer`, upgrading cleanly from v1.8.0 ledgers | `test_p32_cartridge_v190_rules_retry_offer_and_clean_upgrade_from_v180` |
 | P33 | Failed messages offer conversational yes-to-retry with no buttons, caching `ui.retry_offer` offline and deduplicating resends by `message_id` | `test_p33_yes_to_retry_no_buttons_and_idempotent_resend` |
 | P34 | Auth derives a private HMAC-SHA256 session per signed-in user (requiring `SESSION_SECRET`), isolates threads/lists/commands, and uses `pa_dev.sqlite3` in `chat.py` | `test_p34_per_user_private_sessions_isolation_session_secret_and_chat_dev_db` |
@@ -42,3 +42,4 @@ Every behavioral promise in SkeinLite is guarded by a real automated test in [`t
 | P36 | Review hardening: dedup resends never show stale errors, `skein: diagnostic` reads caller's own ledger usage, `remove_raw` is reference-counted, startup checks every session, JWT `exp` parses on identity-toolkit fallback, and sign-in/sign-out UI cleans up safely | `test_p36_review_fixes_stale_error_per_user_diag_safe_forget_startup_and_jwt_exp` |
 | P37 | Every model call is bounded (output token cap, verbosity/timeout env validation, capped-reply formatting, no retry on timeout, and `tool_choice="none"` on final tool round) | `test_p37_every_model_call_is_bounded` |
 | P38 | Long mode is per person and lasts one reply; read-only commands never wait; a resend never runs a turn twice; browser aborts `/api/chat` after 150 s into the retry flow | `test_p38_long_mode_and_read_only_commands_never_wait` |
+| P39 | History is sent as one user message per finished exchange, append-only across turns, with every cache marker at the end of its message and the live tail alone and unmarked, so the next turn can read the cache | `test_p39_history_is_sent_one_message_per_exchange_so_cache_reads_hit` |
