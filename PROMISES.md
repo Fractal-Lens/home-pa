@@ -1,4 +1,4 @@
-# Promise Index (P1–P38)
+# Promise Index (P1–P39)
 
 Every behavioral promise in SkeinLite is guarded by a real automated test in [`tests/test_promises.py`](tests/test_promises.py).
 
@@ -42,3 +42,4 @@ Every behavioral promise in SkeinLite is guarded by a real automated test in [`t
 | P36 | Review hardening: dedup resends never show stale errors, `skein: diagnostic` reads caller's own ledger usage, `remove_raw` is reference-counted, startup checks every session, JWT `exp` parses on identity-toolkit fallback, and sign-in/sign-out UI cleans up safely | `test_p36_review_fixes_stale_error_per_user_diag_safe_forget_startup_and_jwt_exp` |
 | P37 | Every model call is bounded (output token cap, verbosity/timeout env validation, capped-reply formatting, no retry on timeout, and `tool_choice="none"` on final tool round) | `test_p37_every_model_call_is_bounded` |
 | P38 | Long mode is per person and lasts one reply; read-only commands never wait; a resend never runs a turn twice; browser aborts `/api/chat` after 150 s into the retry flow | `test_p38_long_mode_and_read_only_commands_never_wait` |
+| P39 | History is sent as one user message per finished exchange, append-only across turns, with every cache marker at the end of its message and the live tail alone and unmarked, so the next turn can read the cache | `test_p39_history_is_sent_one_message_per_exchange_so_cache_reads_hit` |
