@@ -248,3 +248,12 @@
 - **Context:** Block 16a capped every reply, so some answers need more room on request. Every `skein:` command waited behind the global `turn_lock`, so one member's slow reply also held up another member's instant readouts. The browser waited on a stuck request with no limit.
 - **Decision:** `skein: long` raises the caller's cap to `LONG_OUTPUT_TOKENS` (default 6000) for their next chat turn only, restored whether the turn succeeds or fails; other members never see it. Commands marked `read_only` (they never write to the ledger or change shared state: `diagnostic`, `tools`, `notes`, `commands`) run before `turn_lock` on their own ledger connection; everything else stays inside the lock, and a command that starts writing must drop `read_only`. The PWA gives up on `/api/chat` after 150 seconds and shows the ADR-022 retry offer with the same `message_id`.
 - **Consequence:** Readouts answer at once during another member's turn. A turn with several tool rounds can outlast the browser's wait; replying yes resends the same `message_id`, which waits for the running turn and returns its saved reply without a second model call. Guarded by P38.
+
+---
+
+## ADR-029 — One User Message per Exchange So History Cache Reads Hit
+- **Date:** 2026-12-01
+- **Status:** `Achieved` (updates ADR-020)
+- **Context:** F13 (2026-12-01, live v0.1.16 on gpt-6-luna): cached stayed at 2076 tokens (tools plus the developer message) on every turn, while about 6,800 history tokens were written to the cache each turn and never read. P4's bytes were proven identical across turns; all history blocks sat inside one user message with cache markers mid-message, and the provider's docs say reuse requires the whole rendered prefix to match without saying how parts inside one message are joined.
+- **Decision:** Send each finished exchange as its own user message with one `input_text` block, and the live tail as a final, unmarked user message. Cache markers sit on the developer block and the last two exchange messages, always at a message end. The joined user texts must equal `moving_half` byte for byte. `skein/` is unchanged.
+- **Consequence:** Each turn's request is the previous turn's request plus one exchange message and a new tail, so the next turn can read the cache at last turn's marker. The first exchange message changes when the history window drops 10 turns, causing one expected miss. Guarded by P39 (layout) and P31 (corrected). Closing receipt for F13: a `chat.py --debug` smoke test showing cached above 2076 on the 2nd and 3rd messages, then the same live.
