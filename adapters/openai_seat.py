@@ -61,7 +61,7 @@ _EM_WRAPPER_RE = re.compile(
     r"^\s*<(?:emission|em)>(.*?)</(?:emission|em)>\s*$",
     re.DOTALL | re.IGNORECASE,
 )
-_OPEN_EMISSION_TAG_RE = re.compile(r"^\s*<(?:emission|em)>", re.IGNORECASE)
+_OPEN_EMISSION_TAG_RE = re.compile(r"<(?:emission|em)>", re.IGNORECASE)
 _CAPPED_CONTINUE_LINE = '(I stopped there — say "continue" for more.)'
 _CAPPED_EMPTY_ERROR = (
     "The reply hit its length limit before any text came through. "
@@ -274,9 +274,13 @@ def _is_max_output_tokens_incomplete(response_json: dict[str, Any]) -> bool:
 
 
 def _strip_unclosed_opening_tag(raw_text: str) -> str:
-    """Drop an unclosed leading `<emission>` or `<em>` tag (including nested shorthand)."""
-    cleaned = _OPEN_EMISSION_TAG_RE.sub("", raw_text).strip()
-    return _OPEN_EMISSION_TAG_RE.sub("", cleaned).strip()
+    """If an unclosed `<emission>` or `<em>` tag opened, keep only text after the last one."""
+    last_match: re.Match[str] | None = None
+    for match in _OPEN_EMISSION_TAG_RE.finditer(raw_text):
+        last_match = match
+    if last_match is not None:
+        return raw_text[last_match.end() :].strip()
+    return raw_text.strip()
 
 
 def _default_transport(
@@ -580,6 +584,33 @@ class OpenAINarratorSeat:
                 total_out += int(usage.get("output_tokens") or 0)
                 reported_tier = str(response_json.get("service_tier") or self.service_tier)
 
+                # Capped reply: check before tools so a cut-off response never runs tools
+                # or starts another round. Keep visible text + continue line, or report
+                # the length-limit error if nothing remains.
+                if _is_max_output_tokens_incomplete(response_json):
+                    raw_text = _extract_output_text(response_json)
+                    extracted = extract_emission(raw_text) if raw_text else None
+                    visible = (
+                        extracted
+                        if extracted is not None
+                        else _strip_unclosed_opening_tag(raw_text)
+                    )
+                    self.last_usage = UsageStats(
+                        model=self.model,
+                        input_tokens=total_in,
+                        cached_tokens=total_cached,
+                        output_tokens=total_out,
+                        prompt_cache_key=cache_key,
+                        emission_tagged=(extracted is not None),
+                        tool_calls=tuple(executed_tools),
+                        cache_write_tokens=total_cache_write,
+                        service_tier=reported_tier,
+                    )
+                    if not visible:
+                        self.last_error = _CAPPED_EMPTY_ERROR
+                        return ""
+                    return f"{visible}\n\n{_CAPPED_CONTINUE_LINE}"
+
                 function_calls = _extract_function_calls(response_json)
                 if function_calls and active_registry is not None:
                     if round_idx >= self.max_tool_rounds:
@@ -623,31 +654,6 @@ class OpenAINarratorSeat:
 
                 raw_text = _extract_output_text(response_json)
                 last_raw_text = raw_text
-
-                # Capped reply: keep visible text (stripping unclosed opening tag) + continue line,
-                # never trigger a second call; if no visible text arrived, report length-limit error.
-                if _is_max_output_tokens_incomplete(response_json):
-                    extracted = extract_emission(raw_text) if raw_text else None
-                    visible = (
-                        extracted
-                        if extracted is not None
-                        else _strip_unclosed_opening_tag(raw_text)
-                    )
-                    self.last_usage = UsageStats(
-                        model=self.model,
-                        input_tokens=total_in,
-                        cached_tokens=total_cached,
-                        output_tokens=total_out,
-                        prompt_cache_key=cache_key,
-                        emission_tagged=(extracted is not None),
-                        tool_calls=tuple(executed_tools),
-                        cache_write_tokens=total_cache_write,
-                        service_tier=reported_tier,
-                    )
-                    if not visible:
-                        self.last_error = _CAPPED_EMPTY_ERROR
-                        return ""
-                    return f"{visible}\n\n{_CAPPED_CONTINUE_LINE}"
 
                 # Truly empty reply: never retry (never bill twice); engine reports model_error.
                 if not raw_text:
