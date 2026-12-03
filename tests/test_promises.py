@@ -5566,3 +5566,550 @@ def test_p39_history_is_sent_one_message_per_exchange_so_cache_reads_hit(
     assert len(round_b["input"]) > 3
     for extra_item in round_b["input"][3:]:
         assert "prompt_cache_breakpoint" not in json.dumps(extra_item)
+
+
+# ---------------------------------------------------------------------------
+# P40. Capped replies never run tools or show raw <emission> tags / preambles
+# ---------------------------------------------------------------------------
+def test_p40_capped_replies_never_run_tools_or_show_raw_tags(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("OPENAI_MODEL", raising=False)
+    monkeypatch.delenv("OPENAI_SERVICE_TIER", raising=False)
+    monkeypatch.delenv("OPENAI_CACHE_MARKERS", raising=False)
+    monkeypatch.delenv("OPENAI_CACHE_TTL", raising=False)
+    monkeypatch.delenv("MAX_OUTPUT_TOKENS", raising=False)
+    monkeypatch.delenv("MODEL_VERBOSITY", raising=False)
+    monkeypatch.delenv("MODEL_TIMEOUT_S", raising=False)
+
+    cartridge = load_cartridge(CARTRIDGE_PATH)
+    continue_line = '(I stopped there — say "continue" for more.)'
+    capped_empty_err = (
+        "The reply hit its length limit before any text came through. "
+        "Send skein: long, then ask again."
+    )
+    save_pears_call = {
+        "type": "function_call",
+        "call_id": "p40_fc_pears",
+        "name": "save_note",
+        "arguments": json.dumps({"list_name": "groceries", "item": "Pears"}),
+    }
+
+    # 1. Capped tool call with no text: 1 API call only, tool never runs,
+    #    existing capped-empty error, and nothing about Pears committed.
+    c1_calls: list[dict[str, Any]] = []
+
+    def _capped_tool_empty_transport(
+        url: str, headers: dict[str, str], payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        c1_calls.append(payload)
+        if len(c1_calls) == 1:
+            return {
+                "status": "incomplete",
+                "incomplete_details": {"reason": "max_output_tokens"},
+                "output": [dict(save_pears_call)],
+                "usage": {
+                    "input_tokens": 300,
+                    "output_tokens": 900,
+                    "input_tokens_details": {"cached_tokens": 0},
+                },
+            }
+        return _ok_response("Round 2 should never run.")
+
+    l1 = SQLiteLedger(":memory:")
+    t1_tools = build_default_tool_registry(now_fn=lambda: FIXED_UTC)
+    s1 = OpenAINarratorSeat(
+        api_key="sk-test-fake",
+        tool_registry=t1_tools,
+        allow_untagged_fallback=False,
+        max_retries=1,
+        transport=_capped_tool_empty_transport,
+        sleep_fn=lambda _: None,
+    )
+    e1 = SkeinEngine(cartridge, l1, narrator_seat=s1, tool_registry=t1_tools)
+    sid1 = "sess_p40_capped_empty_01"
+    try:
+        out1 = e1.run_turn(sid1, "Add pears to groceries", now_utc=FIXED_UTC)
+        entries1 = l1.read_all(sid1)
+    finally:
+        l1.close()
+
+    assert len(c1_calls) == 1, f"Capped tool call made {len(c1_calls)} API calls (expected 1)"
+    assert out1.verdict == "model_error"
+    assert s1.last_error == capped_empty_err
+    assert capped_empty_err in out1.emission
+    assert s1.last_usage is not None and s1.last_usage.tool_calls == ()
+    assert out1.state.notes == {}
+    assert [ev for ev in entries1 if ev.event_type == "tool_call"] == []
+    assert "Pears" not in json.dumps([ev.payload for ev in entries1])
+
+    # 2. Capped tool call with unclosed tagged text: 1 API call, no tool executes,
+    #    reply is visible text + continue line, nothing about Pears in notes/tool_call.
+    c2_calls: list[dict[str, Any]] = []
+
+    def _capped_tool_with_text_transport(
+        url: str, headers: dict[str, str], payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        c2_calls.append(payload)
+        if len(c2_calls) == 1:
+            return {
+                "status": "incomplete",
+                "incomplete_details": {"reason": "max_output_tokens"},
+                "output": [
+                    dict(save_pears_call),
+                    {
+                        "type": "message",
+                        "role": "assistant",
+                        "content": [{"type": "output_text", "text": "<emission>Adding pears"}],
+                    },
+                ],
+                "usage": {
+                    "input_tokens": 300,
+                    "output_tokens": 900,
+                    "input_tokens_details": {"cached_tokens": 0},
+                },
+            }
+        return _ok_response("Round 2 should never run.")
+
+    l2 = SQLiteLedger(":memory:")
+    t2_tools = build_default_tool_registry(now_fn=lambda: FIXED_UTC)
+    s2 = OpenAINarratorSeat(
+        api_key="sk-test-fake",
+        tool_registry=t2_tools,
+        allow_untagged_fallback=False,
+        max_retries=1,
+        transport=_capped_tool_with_text_transport,
+        sleep_fn=lambda _: None,
+    )
+    e2 = SkeinEngine(cartridge, l2, narrator_seat=s2, tool_registry=t2_tools)
+    sid2 = "sess_p40_capped_text_002"
+    try:
+        out2 = e2.run_turn(sid2, "Add pears to groceries", now_utc=FIXED_UTC)
+        entries2 = l2.read_all(sid2)
+    finally:
+        l2.close()
+
+    assert len(c2_calls) == 1
+    assert out2.verdict == "commit"
+    assert out2.emission == f"Adding pears\n\n{continue_line}"
+    assert s2.last_usage is not None and s2.last_usage.tool_calls == ()
+    assert out2.state.notes == {}
+    assert [ev for ev in entries2 if ev.event_type == "tool_call"] == []
+
+    # 3. Capped text with a preamble before an unclosed <emission> or <em> tag:
+    #    only text after the opening tag + continue line; no raw tag or preamble.
+    for tag in ("<emission>", "<em>"):
+        pre_calls: list[dict[str, Any]] = []
+
+        def _capped_preamble_transport(
+            url: str,
+            headers: dict[str, str],
+            payload: dict[str, Any],
+            *,
+            _tag: str = tag,
+            _calls: list[dict[str, Any]] = pre_calls,
+        ) -> dict[str, Any]:
+            _calls.append(payload)
+            return {
+                "status": "incomplete",
+                "incomplete_details": {"reason": "max_output_tokens"},
+                "output": [
+                    {
+                        "type": "message",
+                        "role": "assistant",
+                        "content": [
+                            {"type": "output_text", "text": f"Sure thing. {_tag}Once upon a time"}
+                        ],
+                    }
+                ],
+                "usage": {
+                    "input_tokens": 300,
+                    "output_tokens": 900,
+                    "input_tokens_details": {"cached_tokens": 0},
+                },
+            }
+
+        lp = SQLiteLedger(":memory:")
+        sp = OpenAINarratorSeat(
+            api_key="sk-test-fake",
+            allow_untagged_fallback=False,
+            max_retries=1,
+            transport=_capped_preamble_transport,
+            sleep_fn=lambda _: None,
+        )
+        ep = SkeinEngine(cartridge, lp, narrator_seat=sp)
+        try:
+            outp = ep.run_turn("sess_p40_preamble_00003", "Tell me a story", now_utc=FIXED_UTC)
+        finally:
+            lp.close()
+
+        assert len(pre_calls) == 1
+        assert outp.verdict == "commit"
+        assert outp.emission == f"Once upon a time\n\n{continue_line}"
+        assert tag not in outp.emission
+        assert "Sure thing." not in outp.emission
+
+    # 4. Uncapped regression guard: normal completed response with save_note still executes once
+    #    and continues to the next round as today.
+    u_calls: list[dict[str, Any]] = []
+
+    def _uncapped_tool_transport(
+        url: str, headers: dict[str, str], payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        u_calls.append(payload)
+        if len(u_calls) == 1:
+            return {
+                "status": "completed",
+                "output": [dict(save_pears_call)],
+                "usage": {
+                    "input_tokens": 300,
+                    "output_tokens": 20,
+                    "input_tokens_details": {"cached_tokens": 0},
+                },
+            }
+        return _ok_response("Added Pears to groceries.")
+
+    lu = SQLiteLedger(":memory:")
+    tu_tools = build_default_tool_registry(now_fn=lambda: FIXED_UTC)
+    su = OpenAINarratorSeat(
+        api_key="sk-test-fake",
+        tool_registry=tu_tools,
+        transport=_uncapped_tool_transport,
+        sleep_fn=lambda _: None,
+    )
+    eu = SkeinEngine(cartridge, lu, narrator_seat=su, tool_registry=tu_tools)
+    sidu = "sess_p40_uncapped_ok_004"
+    try:
+        outu = eu.run_turn(sidu, "Add pears to groceries", now_utc=FIXED_UTC)
+        entriesu = lu.read_all(sidu)
+    finally:
+        lu.close()
+
+    assert len(u_calls) == 2
+    assert outu.verdict == "commit"
+    assert outu.emission == "Added Pears to groceries."
+    assert su.last_usage is not None and su.last_usage.tool_calls == ("save_note",)
+    assert outu.state.notes == {"groceries": ("Pears",)}
+    assert len([ev for ev in entriesu if ev.event_type == "tool_call"]) == 1
+
+    # 5. Every round: round 1 uncapped get_current_time executes once; round 2 capped
+    #    save_note (Pears) never runs and makes no API call after round 2.
+    r_calls: list[dict[str, Any]] = []
+    time_tool_runs = {"n": 0}
+
+    def _round2_capped_transport(
+        url: str, headers: dict[str, str], payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        r_calls.append(payload)
+        if len(r_calls) == 1:
+            return {
+                "status": "completed",
+                "output": [
+                    {
+                        "type": "function_call",
+                        "call_id": "p40_fc_time_r1",
+                        "name": "get_current_time",
+                        "arguments": json.dumps({"timezone": "UTC"}),
+                    }
+                ],
+                "usage": {
+                    "input_tokens": 300,
+                    "output_tokens": 20,
+                    "input_tokens_details": {"cached_tokens": 0},
+                },
+            }
+        if len(r_calls) == 2:
+            return {
+                "status": "incomplete",
+                "incomplete_details": {"reason": "max_output_tokens"},
+                "output": [dict(save_pears_call)],
+                "usage": {
+                    "input_tokens": 400,
+                    "output_tokens": 900,
+                    "input_tokens_details": {"cached_tokens": 200},
+                },
+            }
+        return _ok_response("Round 3 should never run.")
+
+    base_r_tools = build_default_tool_registry(now_fn=lambda: FIXED_UTC)
+    orig_execute = base_r_tools.execute
+
+    def _spied_execute(name: str, arguments: Any) -> dict[str, Any]:
+        if name == "get_current_time":
+            time_tool_runs["n"] += 1
+        return orig_execute(name, arguments)
+
+    monkeypatch.setattr(base_r_tools, "execute", _spied_execute)
+
+    lr = SQLiteLedger(":memory:")
+    sr = OpenAINarratorSeat(
+        api_key="sk-test-fake",
+        tool_registry=base_r_tools,
+        allow_untagged_fallback=False,
+        max_retries=1,
+        transport=_round2_capped_transport,
+        sleep_fn=lambda _: None,
+    )
+    er = SkeinEngine(cartridge, lr, narrator_seat=sr, tool_registry=base_r_tools)
+    sidr = "sess_p40_round2_cap_005"
+    try:
+        outr = er.run_turn(sidr, "Check the time and add pears", now_utc=FIXED_UTC)
+        entriesr = lr.read_all(sidr)
+    finally:
+        lr.close()
+
+    assert time_tool_runs["n"] == 1
+    assert len(r_calls) == 2
+    assert outr.verdict == "model_error"
+    assert sr.last_error == capped_empty_err
+    assert sr.last_usage is not None and sr.last_usage.tool_calls == ("get_current_time",)
+    assert outr.state.notes == {}
+    assert [ev for ev in entriesr if ev.event_type == "tool_call"] == []
+
+    # 6. List unchanged after replay: save Milk in a normal earlier turn, then run a capped
+    #    turn carrying remove_note for Milk and a capped turn carrying save_note for Pears.
+    #    Replaying the session from the ledger keeps Milk, has no Pears, and has no note
+    #    events from either capped turn.
+    list_phase = {"step": "save_milk_r1"}
+    list_calls: list[dict[str, Any]] = []
+
+    def _list_replay_transport(
+        url: str, headers: dict[str, str], payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        list_calls.append(payload)
+        step = list_phase["step"]
+        if step == "save_milk_r1":
+            list_phase["step"] = "save_milk_r2"
+            return {
+                "status": "completed",
+                "output": [
+                    {
+                        "type": "function_call",
+                        "call_id": "p40_fc_milk",
+                        "name": "save_note",
+                        "arguments": json.dumps({"list_name": "groceries", "item": "Milk"}),
+                    }
+                ],
+                "usage": {
+                    "input_tokens": 300,
+                    "output_tokens": 20,
+                    "input_tokens_details": {"cached_tokens": 0},
+                },
+            }
+        if step == "save_milk_r2":
+            return _ok_response("Saved Milk.")
+        if step == "capped_remove_milk":
+            return {
+                "status": "incomplete",
+                "incomplete_details": {"reason": "max_output_tokens"},
+                "output": [
+                    {
+                        "type": "function_call",
+                        "call_id": "p40_fc_rm_milk",
+                        "name": "remove_note",
+                        "arguments": json.dumps({"list_name": "groceries", "item": "Milk"}),
+                    }
+                ],
+                "usage": {
+                    "input_tokens": 400,
+                    "output_tokens": 900,
+                    "input_tokens_details": {"cached_tokens": 0},
+                },
+            }
+        if step == "capped_save_pears":
+            return {
+                "status": "incomplete",
+                "incomplete_details": {"reason": "max_output_tokens"},
+                "output": [
+                    dict(save_pears_call),
+                    {
+                        "type": "message",
+                        "role": "assistant",
+                        "content": [{"type": "output_text", "text": "<emission>Adding pears"}],
+                    },
+                ],
+                "usage": {
+                    "input_tokens": 450,
+                    "output_tokens": 900,
+                    "input_tokens_details": {"cached_tokens": 0},
+                },
+            }
+        return _ok_response("Unexpected extra round.")
+
+    ll = SQLiteLedger(":memory:")
+    tl_list = build_default_tool_registry(now_fn=lambda: FIXED_UTC)
+    sl = OpenAINarratorSeat(
+        api_key="sk-test-fake",
+        tool_registry=tl_list,
+        allow_untagged_fallback=False,
+        max_retries=1,
+        transport=_list_replay_transport,
+        sleep_fn=lambda _: None,
+    )
+    el = SkeinEngine(cartridge, ll, narrator_seat=sl, tool_registry=tl_list)
+    sidl = "sess_p40_list_replay_06"
+    try:
+        t_milk = el.run_turn(sidl, "Add milk to groceries", now_utc=FIXED_UTC)
+        assert t_milk.verdict == "commit"
+        assert t_milk.state.notes == {"groceries": ("Milk",)}
+
+        list_phase["step"] = "capped_remove_milk"
+        calls_before_rm = len(list_calls)
+        t_rm = el.run_turn(sidl, "Remove milk from groceries", now_utc=FIXED_UTC)
+        assert len(list_calls) == calls_before_rm + 1
+        assert t_rm.verdict == "model_error"
+
+        list_phase["step"] = "capped_save_pears"
+        calls_before_pears = len(list_calls)
+        t_pears = el.run_turn(sidl, "Add pears to groceries", now_utc=FIXED_UTC)
+        assert len(list_calls) == calls_before_pears + 1
+        assert t_pears.verdict == "commit"
+        assert t_pears.emission == f"Adding pears\n\n{continue_line}"
+
+        replayed_entries, replayed_state = el.replay_state(sidl)
+    finally:
+        ll.close()
+
+    assert replayed_state.notes == {"groceries": ("Milk",)}
+    note_events = [
+        ev
+        for ev in replayed_entries
+        if ev.event_type == "tool_call"
+        and ev.payload.get("name") in ("save_note", "remove_note")
+    ]
+    assert len(note_events) == 1
+    assert note_events[0].payload["name"] == "save_note"
+    assert note_events[0].payload["inputs"] == {"list_name": "groceries", "item": "Milk"}
+
+    # 7. Uncapped mid-sentence quote untouched: normal completed response matches extract_emission.
+    from adapters.openai_seat import extract_emission
+
+    quoted_raw = "<emission>Use the <emission> tag like this.</emission>"
+    expected_quoted = extract_emission(quoted_raw)
+    assert expected_quoted == "Use the <emission> tag like this."
+
+    def _uncapped_quote_transport(
+        url: str, headers: dict[str, str], payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        return {
+            "status": "completed",
+            "output": [
+                {
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [{"type": "output_text", "text": quoted_raw}],
+                }
+            ],
+            "usage": {
+                "input_tokens": 300,
+                "output_tokens": 25,
+                "input_tokens_details": {"cached_tokens": 0},
+            },
+        }
+
+    lq = SQLiteLedger(":memory:")
+    sq = OpenAINarratorSeat(
+        api_key="sk-test-fake",
+        allow_untagged_fallback=False,
+        max_retries=1,
+        transport=_uncapped_quote_transport,
+        sleep_fn=lambda _: None,
+    )
+    eq = SkeinEngine(cartridge, lq, narrator_seat=sq)
+    try:
+        outq = eq.run_turn("sess_p40_quote_ok_00007", "Explain emission tags", now_utc=FIXED_UTC)
+    finally:
+        lq.close()
+
+    assert outq.verdict == "commit"
+    assert outq.emission == expected_quoted
+
+    # 8. Empty after the opening tag: capped raw text "Sure. <emission>" (nothing after it)
+    #    ends with the existing capped-empty length-limit error and commits nothing.
+    e_after_calls: list[dict[str, Any]] = []
+
+    def _capped_empty_after_tag_transport(
+        url: str, headers: dict[str, str], payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        e_after_calls.append(payload)
+        return {
+            "status": "incomplete",
+            "incomplete_details": {"reason": "max_output_tokens"},
+            "output": [
+                {
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [{"type": "output_text", "text": "Sure. <emission>"}],
+                }
+            ],
+            "usage": {
+                "input_tokens": 300,
+                "output_tokens": 900,
+                "input_tokens_details": {"cached_tokens": 0},
+            },
+        }
+
+    lea = SQLiteLedger(":memory:")
+    sea = OpenAINarratorSeat(
+        api_key="sk-test-fake",
+        allow_untagged_fallback=False,
+        max_retries=1,
+        transport=_capped_empty_after_tag_transport,
+        sleep_fn=lambda _: None,
+    )
+    eea = SkeinEngine(cartridge, lea, narrator_seat=sea)
+    sidea = "sess_p40_empty_after_08"
+    try:
+        outea = eea.run_turn(sidea, "Tell me a story", now_utc=FIXED_UTC)
+        entries_ea = lea.read_all(sidea)
+    finally:
+        lea.close()
+
+    assert len(e_after_calls) == 1
+    assert outea.verdict == "model_error"
+    assert sea.last_error == capped_empty_err
+    assert capped_empty_err in outea.emission
+    assert entries_ea == []
+
+    # 9. No tag at all: capped raw text "Once upon a time there was" keeps the whole text
+    #    plus the continue line (E1A applies only once an opening tag has appeared).
+    notag_calls: list[dict[str, Any]] = []
+
+    def _capped_no_tag_transport(
+        url: str, headers: dict[str, str], payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        notag_calls.append(payload)
+        return {
+            "status": "incomplete",
+            "incomplete_details": {"reason": "max_output_tokens"},
+            "output": [
+                {
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [{"type": "output_text", "text": "Once upon a time there was"}],
+                }
+            ],
+            "usage": {
+                "input_tokens": 300,
+                "output_tokens": 900,
+                "input_tokens_details": {"cached_tokens": 0},
+            },
+        }
+
+    lnt = SQLiteLedger(":memory:")
+    snt = OpenAINarratorSeat(
+        api_key="sk-test-fake",
+        allow_untagged_fallback=False,
+        max_retries=1,
+        transport=_capped_no_tag_transport,
+        sleep_fn=lambda _: None,
+    )
+    ent = SkeinEngine(cartridge, lnt, narrator_seat=snt)
+    try:
+        outnt = ent.run_turn("sess_p40_no_tag_0000009", "Tell me a story", now_utc=FIXED_UTC)
+    finally:
+        lnt.close()
+
+    assert len(notag_calls) == 1
+    assert outnt.verdict == "commit"
+    assert outnt.emission == f"Once upon a time there was\n\n{continue_line}"
