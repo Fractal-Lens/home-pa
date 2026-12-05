@@ -277,3 +277,12 @@
 - **Context:** The Skein 2.1 white paper's turn flow has a parser seat propose a structured change, a Schema Cage and validator commit, refuse or halt it, and the Narrator narrate only what already committed ("one door into state", Claim 4). SkeinLite has one model seat. The Narrator calls note tools (`save_note`, `remove_note`) that run in harness code, and the engine commits their events in the turn's atomic `append_batch` (ADR-017); lists replay from ledger events (ADR-021). There is no parser seat, Schema Cage, Insufficiency Gate or Escalation Ladder. Decision 11-27 L1A kept this write path and said it would be recorded as a deviation; checkpoint 3 tied that record to Block 17, which has not run. The Author flagged the missing ADR on 2026-12-03.
 - **Decision:** Keep the Narrator-proposes-via-tools write path for SkeinLite. Writes still pass only through harness code and atomic commits, and a capped reply never runs its tools (ADR-027 status line, P40). Block 17 adds harness-owned receipts (decision 11-26 R1A), so the app shows what actually committed. The two-seat 2.1 flow stays the SkeinCore path.
 - **Consequence:** Claim 4's liar test fails in SkeinLite by design: the model decides which writes to propose, and until Block 17's receipts land its prose can claim a change the ledger doesn't hold. This is the main reason SkeinLite is a practice deployment, not a Skein 2.1 Type A proof.
+
+---
+
+## ADR-032 — This Project Stays SkeinLite: One Model Seat, No Parser Seat
+- **Date:** 2026-12-04
+- **Status:** `Active`
+- **Context:** SkeinLite is the single-seat version of SkeinCore: one model seat, the Narrator, which also handles light non-narrative roles; SkeinCore runs two or more seats, including a parser (project instructions, section 0). ADR-031 records SkeinLite's single-seat write path as a deviation from 2.1 Claim 4, but no ADR said whether this project could grow a second seat. Decision 12-04 N1A settles that.
+- **Decision:** This project stays SkeinLite. It keeps exactly one model seat, the Narrator, and adds no parser seat. SkeinCore remains a separate build; multi-seat work, including the 2.1 two-seat turn flow, belongs there.
+- **Consequence:** ADR-031's write path is permanent for this project, and new features are designed for one seat, with code doing the rest. Claim 4's liar test and the parser and Schema Cage stay SkeinCore goals. Changing this needs a new ADR.
