@@ -258,3 +258,21 @@
 - **Context:** F13 (2026-12-01, live v0.1.16 on gpt-6-luna): cached stayed at 2076 tokens (tools plus the developer message) on every turn, while about 6,800 history tokens were written to the cache each turn and never read. P4's bytes were proven identical across turns; all history blocks sat inside one user message with cache markers mid-message, and the provider's docs say reuse requires the whole rendered prefix to match without saying how parts inside one message are joined.
 - **Decision:** Send each finished exchange as its own user message with one `input_text` block, and the live tail as a final, unmarked user message. Cache markers sit on the developer block and the last two exchange messages, always at a message end. The joined user texts must equal `moving_half` byte for byte. `skein/` is unchanged.
 - **Consequence:** Each turn's request is the previous turn's request plus one exchange message and a new tail, so the next turn can read the cache at last turn's marker. The first exchange message changes when the history window drops 10 turns, causing one expected miss. Guarded by P39 (layout) and P31 (corrected). Closing receipt for F13: on pa_dev, cached reached 91–93% of input from the 3rd message on, with cache_write about one exchange, on both gpt-6.1-terra and gpt-6-luna (2026-12-01); the same check runs live after deploy.
+
+---
+
+## ADR-030 — Gated Regions Target P2 Only; P3 Holds the Active Time Band (SkeinLite Deviation)
+- **Date:** 2026-12-04
+- **Status:** `Decided` (enforcement planned for Block 19; not yet built)
+- **Context:** The Viewport Layers note ("Where SkeinLite differs") gates content in P2 only and reserves P3 for the active time band (decision 11-26 G1A). The code does not enforce this yet: `skein/cartridge.py` accepts a gated region with `layer` "P2" or "P3", while `_EVENT_AUTHORIZED_LAYERS` in `skein/ledger.py` lets a `milestone` change only P2. Unlocking a P3-gated region would change P3 without an authorizing event, and the tripwire would halt the next turn. The live cartridge `pa_v1` has no gated regions, so the fault is latent. The Author flagged the missing ADR on 2026-12-03.
+- **Decision:** SkeinLite reserves P3 for the active time band, changed only by `scene_change` (or by `cartridge_release`, per ADR-026). Gated regions must target P2, and milestones authorize P2 only. Block 19 makes the loader refuse a P3-gated region with a clear message. A future cartridge that needs P3 gates requires its own ADR.
+- **Consequence:** Each frozen layer keeps one kind of content. Until Block 19 lands, a cartridge author could load a P3-gated region that halts on unlock; no shipped cartridge does.
+
+---
+
+## ADR-031 — Single-Seat Write Path: the Narrator Proposes Writes Through Tool Calls (SkeinLite Deviation from 2.1 Claim 4)
+- **Date:** 2026-12-04
+- **Status:** `Active` (the live write path)
+- **Context:** The Skein 2.1 white paper's turn flow has a parser seat propose a structured change, a Schema Cage and validator commit, refuse or halt it, and the Narrator narrate only what already committed ("one door into state", Claim 4). SkeinLite has one model seat. The Narrator calls note tools (`save_note`, `remove_note`) that run in harness code, and the engine commits their events in the turn's atomic `append_batch` (ADR-017); lists replay from ledger events (ADR-021). There is no parser seat, Schema Cage, Insufficiency Gate or Escalation Ladder. Decision 11-27 L1A kept this write path and said it would be recorded as a deviation; checkpoint 3 tied that record to Block 17, which has not run. The Author flagged the missing ADR on 2026-12-03.
+- **Decision:** Keep the Narrator-proposes-via-tools write path for SkeinLite. Writes still pass only through harness code and atomic commits, and a capped reply never runs its tools (ADR-027 status line, P40). Block 17 adds harness-owned receipts (decision 11-26 R1A), so the app shows what actually committed. The two-seat 2.1 flow stays the SkeinCore path.
+- **Consequence:** Claim 4's liar test fails in SkeinLite by design: the model decides which writes to propose, and until Block 17's receipts land its prose can claim a change the ledger doesn't hold. This is the main reason SkeinLite is a practice deployment, not a Skein 2.1 Type A proof.
