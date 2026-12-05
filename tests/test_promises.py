@@ -6113,3 +6113,311 @@ def test_p40_capped_replies_never_run_tools_or_show_raw_tags(
     assert len(notag_calls) == 1
     assert outnt.verdict == "commit"
     assert outnt.emission == f"Once upon a time there was\n\n{continue_line}"
+
+
+# ---------------------------------------------------------------------------
+# P41. Cut-off tags keep quoted tags; byte-identical tools; one-call guards;
+#      per-exchange layout over a real multi-turn lifecycle (F17, F4, F5, F16)
+# ---------------------------------------------------------------------------
+def test_p41_cutoff_tags_and_test_strength(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datetime import timedelta
+
+    monkeypatch.delenv("OPENAI_MODEL", raising=False)
+    monkeypatch.delenv("OPENAI_SERVICE_TIER", raising=False)
+    monkeypatch.delenv("OPENAI_CACHE_MARKERS", raising=False)
+    monkeypatch.delenv("OPENAI_CACHE_TTL", raising=False)
+    monkeypatch.delenv("MAX_OUTPUT_TOKENS", raising=False)
+    monkeypatch.delenv("MODEL_VERBOSITY", raising=False)
+    monkeypatch.delenv("MODEL_TIMEOUT_S", raising=False)
+
+    cartridge = load_cartridge(CARTRIDGE_PATH)
+    continue_line = '(I stopped there — say "continue" for more.)'
+    capped_empty_err = (
+        "The reply hit its length limit before any text came through. "
+        "Send skein: long, then ask again."
+    )
+
+    def _capped_response(raw_text: str) -> dict[str, Any]:
+        return {
+            "status": "incomplete",
+            "incomplete_details": {"reason": "max_output_tokens"},
+            "output": [
+                {
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [{"type": "output_text", "text": raw_text}],
+                }
+            ],
+            "usage": {
+                "input_tokens": 300,
+                "output_tokens": 900,
+                "input_tokens_details": {"cached_tokens": 0},
+            },
+        }
+
+    # B. F4: in a 3-round tool loop, json.dumps(payload["tools"]) WITHOUT sort_keys
+    #    is byte-for-byte identical on every round.
+    tool_json_rounds: list[str] = []
+    tool_loop_payloads: list[dict[str, Any]] = []
+
+    def _f4_tool_transport(
+        url: str, headers: dict[str, str], payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        tool_loop_payloads.append(json.loads(json.dumps(payload)))
+        tool_json_rounds.append(json.dumps(payload["tools"]))
+        if payload.get("tool_choice") == "none":
+            return _ok_response("Done after two tool rounds.")
+        call_num = len(tool_loop_payloads)
+        return {
+            "status": "completed",
+            "output": [
+                {
+                    "type": "function_call",
+                    "call_id": f"p41_f4_call_{call_num}",
+                    "name": "get_current_time",
+                    "arguments": json.dumps({"timezone": "UTC"}),
+                }
+            ],
+            "usage": {
+                "input_tokens": 250,
+                "output_tokens": 15,
+                "input_tokens_details": {"cached_tokens": 0},
+            },
+        }
+
+    f4_tools = build_default_tool_registry(
+        db_path=tmp_path / "p41_f4.sqlite3",
+        now_fn=lambda: FIXED_UTC,
+    )
+    f4_seat = OpenAINarratorSeat(
+        api_key="sk-test-fake",
+        tool_registry=f4_tools,
+        max_tool_rounds=2,
+        max_retries=1,
+        transport=_f4_tool_transport,
+        sleep_fn=lambda _: None,
+    )
+    f4_ledger = SQLiteLedger(":memory:")
+    try:
+        f4_eng = SkeinEngine(cartridge, f4_ledger, narrator_seat=f4_seat, tool_registry=f4_tools)
+        f4_out = f4_eng.run_turn("sess_p41_f4_tools_00001", "What time is it?", now_utc=FIXED_UTC)
+    finally:
+        f4_ledger.close()
+
+    assert f4_out.verdict == "commit"
+    assert len(tool_json_rounds) == 3
+    assert tool_json_rounds[0]
+    assert tool_json_rounds[0] == tool_json_rounds[1] == tool_json_rounds[2]
+    assert tool_loop_payloads[2].get("tool_choice") == "none"
+
+    # C. F5: (1) non-network ValueError("boom") makes 1 call, empty reply, last_error has "boom";
+    #        (2) capped untagged reply with allow_untagged_fallback=False makes 1 call and keeps text + continue line.
+    boom_calls = {"n": 0}
+    boom_sleeps: list[float] = []
+
+    def _boom_transport(
+        url: str, headers: dict[str, str], payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        boom_calls["n"] += 1
+        raise ValueError("boom")
+
+    boom_ledger = SQLiteLedger(":memory:")
+    try:
+        _, sample_vp = SkeinEngine(cartridge, boom_ledger).preview_viewport(
+            "sess_p41_f5_boom_000002",
+            player_input="Hello",
+            now_utc=FIXED_UTC,
+        )
+    finally:
+        boom_ledger.close()
+
+    boom_seat = OpenAINarratorSeat(
+        api_key="sk-test-fake",
+        max_retries=1,
+        transport=_boom_transport,
+        sleep_fn=boom_sleeps.append,
+    )
+    assert boom_seat.narrate(sample_vp) == ""
+    assert boom_calls["n"] == 1
+    assert boom_sleeps == []
+    assert boom_seat.last_error is not None and "boom" in boom_seat.last_error
+
+    untagged_cap_calls = {"n": 0}
+
+    def _capped_untagged_transport(
+        url: str, headers: dict[str, str], payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        untagged_cap_calls["n"] += 1
+        return _capped_response("Untagged partial answer")
+
+    untagged_cap_seat = OpenAINarratorSeat(
+        api_key="sk-test-fake",
+        allow_untagged_fallback=False,
+        max_retries=1,
+        transport=_capped_untagged_transport,
+        sleep_fn=lambda _: None,
+    )
+    assert untagged_cap_seat.narrate(sample_vp) == f"Untagged partial answer\n\n{continue_line}"
+    assert untagged_cap_calls["n"] == 1
+
+    # D. F16: 5 turns on one session with file-backed SQLiteLedger under tmp_path,
+    #    fresh SQLiteLedger + SkeinEngine per turn (as app.py does), clock advancing
+    #    FIXED_UTC + 2 minutes per turn (same time band), and turn 3 returning a capped reply.
+    def _norm_items(items: list[dict[str, Any]]) -> list[tuple[str, list[str]]]:
+        return [
+            (item["role"], [part["text"] for part in item["content"]])
+            for item in items
+        ]
+
+    f16_db = tmp_path / "p41_f16_lifecycle.sqlite3"
+    f16_sid = "sess_p41_f16_lifecycle3"
+    f16_captured: list[dict[str, Any]] = []
+
+    def _f16_transport(
+        url: str, headers: dict[str, str], payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        f16_captured.append(json.loads(json.dumps(payload)))
+        turn_num = len(f16_captured)
+        if turn_num == 3:
+            return _capped_response("<emission>Partial third turn")
+        return _ok_response(f"Lifecycle reply #{turn_num}")
+
+    f16_seat = OpenAINarratorSeat(
+        api_key="sk-test-fake",
+        allow_untagged_fallback=False,
+        max_retries=1,
+        transport=_f16_transport,
+        sleep_fn=lambda _: None,
+    )
+    f16_outcomes = []
+    for k in range(1, 6):
+        turn_ledger = SQLiteLedger(f16_db)
+        try:
+            turn_engine = SkeinEngine(cartridge, turn_ledger, narrator_seat=f16_seat)
+            out_k = turn_engine.run_turn(
+                f16_sid,
+                f"Lifecycle prompt {k}",
+                now_utc=FIXED_UTC + timedelta(minutes=2 * (k - 1)),
+            )
+            f16_outcomes.append(out_k)
+        finally:
+            turn_ledger.close()
+
+    assert len(f16_captured) == 5
+    assert f16_outcomes[2].emission == f"Partial third turn\n\n{continue_line}"
+
+    for k, (out, body) in enumerate(zip(f16_outcomes, f16_captured), start=1):
+        assert out.verdict == "commit" and out.viewport is not None
+        items = body["input"]
+        moving_bytes = out.viewport.moving_half
+        moving_text = moving_bytes.decode("utf-8")
+
+        dev_msg = items[0]
+        assert dev_msg["role"] == "developer"
+        assert len(dev_msg["content"]) == 1
+        assert dev_msg["content"][0] == {
+            "type": "input_text",
+            "text": out.viewport.frozen_half.decode("utf-8"),
+            "prompt_cache_breakpoint": {"mode": "explicit"},
+        }
+
+        if k == 1:
+            assert len(items) == 2
+            assert items[1]["role"] == "user"
+            assert items[1]["content"] == [{"type": "input_text", "text": moving_text}]
+        else:
+            assert len(items) == k + 1
+            for user_msg in items[1:]:
+                assert user_msg["role"] == "user"
+                assert len(user_msg["content"]) == 1
+                assert user_msg["content"][0]["type"] == "input_text"
+            assert items[1]["content"][0]["text"].startswith("<p4><recent_turns>")
+            tail_text = items[-1]["content"][0]["text"]
+            assert tail_text.startswith("</recent_turns>")
+            assert tail_text.endswith("</p4>")
+
+        assert "".join(
+            part["text"] for msg in items[1:] for part in msg["content"]
+        ).encode("utf-8") == moving_bytes
+
+        # Tail alone and unmarked; every marker at message end; total markers <= 3.
+        assert "prompt_cache_breakpoint" not in json.dumps(items[-1])
+        marked_indices: list[int] = []
+        total_markers = 0
+        for msg_idx, msg in enumerate(items):
+            content = msg["content"]
+            for part_idx, part in enumerate(content):
+                if "prompt_cache_breakpoint" in part:
+                    assert part["prompt_cache_breakpoint"] == {"mode": "explicit"}
+                    assert len(content) == 1 and part_idx == len(content) - 1
+                    marked_indices.append(msg_idx)
+                    total_markers += 1
+        assert total_markers <= 3
+        expected_marked = [0] if k == 1 else ([0, 1] if k == 2 else ([0, 1, 2] if k == 3 else [0, k - 2, k - 1]))
+        assert marked_indices == expected_marked
+
+        if k >= 2:
+            prev_items = f16_captured[k - 2]["input"]
+            prev_before_tail = _norm_items(prev_items[:-1])
+            curr_before_tail = _norm_items(items[:-1])
+            assert len(curr_before_tail) == len(prev_before_tail) + 1
+            assert curr_before_tail[:-1] == prev_before_tail
+
+            prev_marked_exchanges = [
+                idx
+                for idx in range(1, len(prev_items) - 1)
+                if "prompt_cache_breakpoint" in prev_items[idx]["content"][-1]
+            ]
+            if prev_marked_exchanges:
+                assert items[prev_marked_exchanges[-1]]["content"][-1].get(
+                    "prompt_cache_breakpoint"
+                ) == {"mode": "explicit"}
+
+    # A. F17: cut-off reply drops only text before the first opening tag (plus any
+    #    opening tags directly after it), keeping quoted tags inside the answer.
+    def _run_capped_text(raw_text: str, sid: str) -> tuple[Any, OpenAINarratorSeat, list[Any]]:
+        def _tr(url: str, headers: dict[str, str], payload: dict[str, Any]) -> dict[str, Any]:
+            return _capped_response(raw_text)
+
+        mem_ledger = SQLiteLedger(":memory:")
+        cap_seat = OpenAINarratorSeat(
+            api_key="sk-test-fake",
+            allow_untagged_fallback=False,
+            max_retries=1,
+            transport=_tr,
+            sleep_fn=lambda _: None,
+        )
+        cap_eng = SkeinEngine(cartridge, mem_ledger, narrator_seat=cap_seat)
+        try:
+            outcome = cap_eng.run_turn(sid, "Tell me about tags", now_utc=FIXED_UTC)
+            entries = mem_ledger.read_all(sid)
+        finally:
+            mem_ledger.close()
+        return outcome, cap_seat, entries
+
+    out_quoted, _, _ = _run_capped_text("<emission>Use the <em> tag like", "sess_p41_f17_quoted_01")
+    assert out_quoted.verdict == "commit"
+    assert out_quoted.emission == f"Use the <em> tag like\n\n{continue_line}"
+
+    out_nested, _, _ = _run_capped_text("Sure. <emission><em>Once upon", "sess_p41_f17_nested_02")
+    assert out_nested.verdict == "commit"
+    assert out_nested.emission == f"Once upon\n\n{continue_line}"
+
+    out_pre, _, _ = _run_capped_text(
+        "Sure thing. <emission>Once upon a time", "sess_p41_f17_pre_00003"
+    )
+    assert out_pre.verdict == "commit"
+    assert out_pre.emission == f"Once upon a time\n\n{continue_line}"
+
+    out_plain, _, _ = _run_capped_text("No tag anywhere here", "sess_p41_f17_plain_004")
+    assert out_plain.verdict == "commit"
+    assert out_plain.emission == f"No tag anywhere here\n\n{continue_line}"
+
+    out_empty, seat_empty, entries_empty = _run_capped_text("Sure. <emission>", "sess_p41_f17_empty_005")
+    assert out_empty.verdict == "model_error"
+    assert seat_empty.last_error == capped_empty_err
+    assert capped_empty_err in out_empty.emission
+    assert entries_empty == []
