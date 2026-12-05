@@ -1,4 +1,4 @@
-# Promise Index (P1–P40)
+# Promise Index (P1–P41)
 
 Every behavioral promise in SkeinLite is guarded by a real automated test in [`tests/test_promises.py`](tests/test_promises.py).
 
@@ -44,3 +44,4 @@ Every behavioral promise in SkeinLite is guarded by a real automated test in [`t
 | P38 | Long mode is per person and lasts one reply; read-only commands never wait; a resend never runs a turn twice; browser aborts `/api/chat` after 150 s into the retry flow | `test_p38_long_mode_and_read_only_commands_never_wait` |
 | P39 | History is sent as one user message per finished exchange, append-only across turns, with every cache marker at the end of its message and the live tail alone and unmarked, so the next turn can read the cache | `test_p39_history_is_sent_one_message_per_exchange_so_cache_reads_hit` |
 | P40 | A reply cut off at the length limit never runs a tool, and never shows a raw `<emission>` tag or the text before it | `test_p40_capped_replies_never_run_tools_or_show_raw_tags` |
+| P41 | A cut-off reply drops only the text before its first opening tag; tools lists stay byte-identical across rounds; a non-network error or a capped untagged reply makes one call; the per-exchange layout holds over a real lifecycle | `test_p41_cutoff_tags_and_test_strength` |

@@ -274,13 +274,18 @@ def _is_max_output_tokens_incomplete(response_json: dict[str, Any]) -> bool:
 
 
 def _strip_unclosed_opening_tag(raw_text: str) -> str:
-    """If an unclosed `<emission>` or `<em>` tag opened, keep only text after the last one."""
-    last_match: re.Match[str] | None = None
-    for match in _OPEN_EMISSION_TAG_RE.finditer(raw_text):
-        last_match = match
-    if last_match is not None:
-        return raw_text[last_match.end() :].strip()
-    return raw_text.strip()
+    """If an unclosed `<emission>` or `<em>` tag opened, keep text after the first one
+    (stripping any further opening tags directly after it)."""
+    first_match = _OPEN_EMISSION_TAG_RE.search(raw_text)
+    if first_match is None:
+        return raw_text.strip()
+    rest = raw_text[first_match.end() :].lstrip()
+    while True:
+        nested = _OPEN_EMISSION_TAG_RE.match(rest)
+        if nested is None:
+            break
+        rest = rest[nested.end() :].lstrip()
+    return rest.strip()
 
 
 def _default_transport(
