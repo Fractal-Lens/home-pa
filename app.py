@@ -80,6 +80,8 @@ MAX_HISTORY_LIMIT = 200
 
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 MAX_REQUEST_BODY_BYTES = 32_768  # Allows a full 16 KB message plus JSON envelope/escaping.
+REQUEST_SOCKET_TIMEOUT_S = 30
+_CLIENT_DISCONNECT_ERRORS = (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)
 _FRIENDLY_INTEGRITY_ERROR = (
     "The assistant stopped this message for a safety check. "
     "Ask whoever runs it to look at the server."
@@ -307,20 +309,25 @@ def create_server(
     turn_lock = threading.Lock()
 
     class ChatHandler(BaseHTTPRequestHandler):
+        timeout = REQUEST_SOCKET_TIMEOUT_S
+
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
             # Keep terminal output quiet during normal chatting.
             return
 
         def _send_json(self, status: int, payload: dict[str, Any]) -> None:
             body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-            self.send_response(status)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            req_path = urlsplit(self.path).path
-            if req_path.startswith("/api/"):
-                self.send_header("Cache-Control", "no-store")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+            try:
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                req_path = urlsplit(self.path).path
+                if req_path.startswith("/api/"):
+                    self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            except _CLIENT_DISCONNECT_ERRORS:
+                return
 
         def _send_bytes(
             self,
@@ -330,13 +337,16 @@ def create_server(
             *,
             cache_control: str | None = None,
         ) -> None:
-            self.send_response(status)
-            self.send_header("Content-Type", content_type)
-            if cache_control:
-                self.send_header("Cache-Control", cache_control)
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+            try:
+                self.send_response(status)
+                self.send_header("Content-Type", content_type)
+                if cache_control:
+                    self.send_header("Cache-Control", cache_control)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            except _CLIENT_DISCONNECT_ERRORS:
+                return
 
         def _check_host(self) -> bool:
             req_host = _extract_hostname(self.headers.get("Host"))
