@@ -6421,3 +6421,225 @@ def test_p41_cutoff_tags_and_test_strength(
     assert seat_empty.last_error == capped_empty_err
     assert capped_empty_err in out_empty.emission
     assert entries_empty == []
+
+
+# ---------------------------------------------------------------------------
+# P42. Quiet client hang-ups, request socket timeout, browser give-up pinned
+#      (F12, F21, F8)
+# ---------------------------------------------------------------------------
+def test_p42c_page_gives_up_and_resends_same_message() -> None:
+    import re
+
+    html = (REPO_ROOT / "web" / "index.html").read_text(encoding="utf-8")
+
+    def _extract_balanced_braces(src: str, open_brace_idx: int) -> str:
+        assert src[open_brace_idx] == "{"
+        depth = 0
+        for pos in range(open_brace_idx, len(src)):
+            ch = src[pos]
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    return src[open_brace_idx : pos + 1]
+        raise AssertionError("Unbalanced braces in web/index.html")
+
+    # 1. CHAT_TIMEOUT_MS = 150000
+    assert re.search(r"\bconst\s+CHAT_TIMEOUT_MS\s*=\s*150000\s*;", html) is not None
+
+    # 2. setTimeout(() => controller.abort(), CHAT_TIMEOUT_MS)
+    assert (
+        re.search(
+            r"setTimeout\s*\(\s*\(\)\s*=>\s*controller\.abort\s*\(\s*\)\s*,\s*CHAT_TIMEOUT_MS\s*\)",
+            html,
+        )
+        is not None
+    )
+
+    # 3. signal: controller.signal inside the full fetch("/api/chat", {...}) call
+    #    (balanced brace scan handles nested JSON.stringify({ ... })).
+    fetch_match = re.search(r'fetch\s*\(\s*"/api/chat"\s*,\s*\{', html)
+    assert fetch_match is not None
+    fetch_opts = _extract_balanced_braces(html, fetch_match.end() - 1)
+    assert re.search(r"\bsignal\s*:\s*controller\.signal\b", fetch_opts) is not None
+    assert re.search(r"JSON\.stringify\s*\(\s*\{[^}]*\bmessage_id\s*:\s*messageId\b", fetch_opts) is not None
+
+    # 4. The sendMessage catch block keeps pending = { text: payloadText, message_id: messageId }
+    #    and calls getRetryOffer( (without pinning the exact appendBubble line).
+    catch_match = re.search(r"\bcatch\s*\([^)]*\)\s*\{", html[fetch_match.end() :])
+    assert catch_match is not None
+    catch_block = _extract_balanced_braces(html, fetch_match.end() + catch_match.end() - 1)
+    assert (
+        re.search(
+            r"\bpending\s*=\s*\{\s*text\s*:\s*payloadText\s*,\s*message_id\s*:\s*messageId\s*\}",
+            catch_block,
+        )
+        is not None
+    )
+    assert "getRetryOffer(" in catch_block
+
+    # 5. The resend path sets payloadText = pending.text and messageId = pending.message_id
+    #    (without pinning YES_WORDS / normalizeYesCheck).
+    send_fn_match = re.search(r"async\s+function\s+sendMessage\s*\(\s*\)\s*\{", html)
+    assert send_fn_match is not None
+    before_fetch = html[send_fn_match.start() : fetch_match.start()]
+    assert re.search(r"\bpayloadText\s*=\s*pending\.text\s*;", before_fetch) is not None
+    assert re.search(r"\bmessageId\s*=\s*pending\.message_id\s*;", before_fetch) is not None
+
+
+def test_p42b_stalled_client_is_dropped(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import socket
+
+    monkeypatch.delenv("ALLOWED_EMAILS", raising=False)
+    monkeypatch.delenv("ALLOWED_HOSTS", raising=False)
+    monkeypatch.setattr(web_app, "REQUEST_SOCKET_TIMEOUT_S", 0.5, raising=False)
+
+    class _StubSeat:
+        def narrate(self, viewport: Any) -> str:
+            return "ok"
+
+    db_path = tmp_path / "p42b_stall.sqlite3"
+    server = web_app.create_server(
+        host="127.0.0.1",
+        port=0,
+        db_path=db_path,
+        session_id="sess_p42b_stall_0123456",
+        narrator_seat=_StubSeat(),
+    )
+    port = server.server_address[1]
+    srv_thread = threading.Thread(target=server.serve_forever, daemon=True)
+    srv_thread.start()
+
+    try:
+        sock = socket.create_connection(("127.0.0.1", port), timeout=3.0)
+        try:
+            # Send only part of the request headers (never finish with \r\n\r\n).
+            sock.sendall(b"GET /api/auth-config HTTP/1.1\r\nHost: 127.0.0.1\r\n")
+            sock.settimeout(3.0)
+            closed = False
+            try:
+                chunk = sock.recv(4096)
+                if chunk == b"":
+                    closed = True
+                elif b"408" in chunk:
+                    try:
+                        closed = sock.recv(4096) == b""
+                    except (ConnectionResetError, ConnectionAbortedError):
+                        closed = True
+            except (ConnectionResetError, ConnectionAbortedError):
+                closed = True
+            except TimeoutError:
+                closed = False
+            assert closed, "Stalled client connection was not dropped by the server within 3 s"
+        finally:
+            sock.close()
+
+        # A normal request on a new connection still succeeds.
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3.0)
+        try:
+            conn.request("GET", "/api/auth-config")
+            resp = conn.getresponse()
+            body = json.loads(resp.read().decode("utf-8"))
+            assert resp.status == 200
+            assert "auth_required" in body
+        finally:
+            conn.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        srv_thread.join(timeout=2.0)
+
+
+def test_p42a_client_hangup_is_quiet(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import io
+
+    monkeypatch.delenv("ALLOWED_EMAILS", raising=False)
+    monkeypatch.delenv("ALLOWED_HOSTS", raising=False)
+
+    class _StubSeat:
+        def narrate(self, viewport: Any) -> str:
+            return "ok"
+
+    class _FailingWriter:
+        def __init__(self, exc_type: type[OSError], fail_on_call: int = 1) -> None:
+            self._exc_type = exc_type
+            self._fail_on_call = fail_on_call
+            self.calls = 0
+
+        def write(self, data: bytes) -> int:
+            self.calls += 1
+            if self.calls >= self._fail_on_call:
+                raise self._exc_type("client hung up")
+            return len(data)
+
+        def flush(self) -> None:
+            return None
+
+    db_path = tmp_path / "p42a_hangup.sqlite3"
+    server = web_app.create_server(
+        host="127.0.0.1",
+        port=0,
+        db_path=db_path,
+        session_id="sess_p42a_hangup_012345",
+        narrator_seat=_StubSeat(),
+    )
+    handler_cls = server.RequestHandlerClass
+
+    def _make_handler(path: str, wfile: Any) -> Any:
+        h = object.__new__(handler_cls)
+        h.request_version = "HTTP/1.1"
+        h.command = "GET"
+        h.path = path
+        h.requestline = f"GET {path} HTTP/1.1"
+        hdrs = http.client.HTTPMessage()
+        hdrs["Host"] = "127.0.0.1"
+        h.headers = hdrs
+        h.client_address = ("127.0.0.1", 54321)
+        h.server = server
+        h.wfile = wfile
+        return h
+
+    try:
+        capsys.readouterr()
+
+        # 1. _send_json and _send_bytes swallow BrokenPipeError, ConnectionResetError,
+        #    and ConnectionAbortedError quietly (whether raised on headers or body write),
+        #    with nothing printed to stderr.
+        for exc_cls in (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            for fail_on_call in (1, 2):
+                h_json = _make_handler("/api/auth-config", _FailingWriter(exc_cls, fail_on_call))
+                h_json._send_json(200, {"ok": True})
+                assert capsys.readouterr().err == ""
+
+                h_bytes = _make_handler("/", _FailingWriter(exc_cls, fail_on_call))
+                h_bytes._send_bytes(200, "text/plain; charset=utf-8", b"hello")
+                assert capsys.readouterr().err == ""
+
+            # Also verify through do_GET() end-to-end.
+            h_get = _make_handler("/api/auth-config", _FailingWriter(exc_cls, fail_on_call=1))
+            h_get.do_GET()
+            assert capsys.readouterr().err == ""
+
+        # 2. A real unexpected error inside a request still prints its traceback to stderr.
+        buf = io.BytesIO()
+        h_err = _make_handler("/api/auth-config", buf)
+
+        def _boom() -> None:
+            raise RuntimeError("real unexpected failure")
+
+        h_err._handle_get = _boom
+        h_err.do_GET()
+        err_out = capsys.readouterr().err
+        assert "Traceback" in err_out
+        assert "RuntimeError: real unexpected failure" in err_out
+        assert b"500" in buf.getvalue()
+    finally:
+        server.server_close()
