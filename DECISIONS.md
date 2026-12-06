@@ -250,6 +250,7 @@
 - **Context:** Block 16a capped every reply, so some answers need more room on request. Every `skein:` command waited behind the global `turn_lock`, so one member's slow reply also held up another member's instant readouts. The browser waited on a stuck request with no limit.
 - **Decision:** `skein: long` raises the caller's cap to `LONG_OUTPUT_TOKENS` (default 6000) for their next chat turn only, restored whether the turn succeeds or fails; other members never see it. Commands marked `read_only` (they never write to the ledger or change shared state: `diagnostic`, `tools`, `notes`, `commands`) run before `turn_lock` on their own ledger connection; everything else stays inside the lock, and a command that starts writing must drop `read_only`. The PWA gives up on `/api/chat` after 150 seconds and shows the ADR-022 retry offer with the same `message_id`.
 - **Consequence:** Readouts answer at once during another member's turn. A turn with several tool rounds can outlast the browser's wait; replying yes resends the same `message_id`, which waits for the running turn and returns its saved reply without a second model call. Guarded by P38.
+- **Status update (2026-12-05):** Long mode is on the back burner until a parser seat can judge when a reply needs it (ADR-033).
 
 ---
 
@@ -277,6 +278,7 @@
 - **Context:** The Skein 2.1 white paper's turn flow has a parser seat propose a structured change, a Schema Cage and validator commit, refuse or halt it, and the Narrator narrate only what already committed ("one door into state", Claim 4). SkeinLite has one model seat. The Narrator calls note tools (`save_note`, `remove_note`) that run in harness code, and the engine commits their events in the turn's atomic `append_batch` (ADR-017); lists replay from ledger events (ADR-021). There is no parser seat, Schema Cage, Insufficiency Gate or Escalation Ladder. Decision 11-27 L1A kept this write path and said it would be recorded as a deviation; checkpoint 3 tied that record to Block 17, which has not run. The Author flagged the missing ADR on 2026-12-03.
 - **Decision:** Keep the Narrator-proposes-via-tools write path for SkeinLite. Writes still pass only through harness code and atomic commits, and a capped reply never runs its tools (ADR-027 status line, P40). Block 17 adds harness-owned receipts (decision 11-26 R1A), so the app shows what actually committed. The two-seat 2.1 flow stays the SkeinCore path.
 - **Consequence:** Claim 4's liar test fails in SkeinLite by design: the model decides which writes to propose, and until Block 17's receipts land its prose can claim a change the ledger doesn't hold. This is the main reason SkeinLite is a practice deployment, not a Skein 2.1 Type A proof.
+- **Status update (2026-12-05):** Under ADR-033, a parser seat may carry writes later; until one is built, this write path stands.
 
 ---
 
@@ -287,3 +289,13 @@
 - **Decision:** This project stays SkeinLite. It keeps exactly one model seat, the Narrator, and adds no parser seat. SkeinCore remains a separate build; multi-seat work, including the 2.1 two-seat turn flow, belongs there.
 - **Consequence:** ADR-031's write path is permanent for this project, and new features are designed for one seat, with code doing the rest. Claim 4's liar test and the parser and Schema Cage stay SkeinCore goals. Changing this needs a new ADR.
 - **Status update (2026-12-04):** Decision 12-04 N3A: the one-seat rule also rules out background model calls; every model call happens inside a turn, through the Narrator seat. Tools stay Python-native where possible. Adding any other seat, including one for MCP work, needs a new ADR that changes this one.
+- **Status update (2026-12-05):** Superseded by ADR-033 (decision 12-05 SL1A).
+
+---
+
+## ADR-033 — SkeinLite Allows a Second Seat, a Parser, Under Strict Limits (Supersedes ADR-032)
+- **Date:** 2026-12-05
+- **Status:** `Decided` (nothing built yet)
+- **Context:** ADR-032 (2026-12-04) locked this project to one model seat. On 2026-12-05 PM reversed that (decision 12-05 SL1A): some jobs need a second, judging pass that one seat can't give cleanly, such as deciding when a reply should run long (long mode is shelved until then, ADR-028) and reading a person's profile. The Skein 2.1 white paper's turn flow already includes a parser seat (Claim 4); SkeinCore remains the separate multi-seat build.
+- **Decision:** SkeinLite may run at most two model seats, the Narrator and a Parser; any further seat needs its own ADR. Only small or local models are used. Each turn runs one pass. The only model call outside a turn is `btw`: it runs after a commit, is read-only, has a daily cap, and its handoff is recorded in the ledger and removable by forget. The Parser comes after the Board (decision 12-05 SQ1A), and the Board's yes stays code-owned. Model rules (decision 12-05 MF1A): the code default becomes `gpt-6-luna`; startup refuses a model that isn't on a small-model list unless PM overrides it in `.env`; there is no per-household model setting. MF1A is built in its own slice, which adds ADR-004's status line and corrects the tests that pin the old default in their own commit.
+- **Consequence:** SkeinLite now means small models and bounded passes, not one seat. Cost and latency stay bounded while the build gains a judging seat later. No code changes until the MF1A and parser slices land.
