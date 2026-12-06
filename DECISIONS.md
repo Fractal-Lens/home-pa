@@ -3,7 +3,7 @@
 > **Ledger Rules**
 > - **Append-only:** Never delete historical entries.
 > - **Status updates:** Only append new numbered decisions (`ADR-NNN`) or append a dated status update line to an existing entry.
-> - **Allowed statuses:** `Achieved`, `Active`, `Rejected`, `Superseded`, `Pending`.
+> - **Allowed statuses:** `Pending` (open question, not yet decided), `Decided` (agreed, not built yet), `Achieved` (built; the work it called for has landed), `Active` (a standing rule in force, with nothing to build), `Superseded` (replaced by a later ADR, named in a status line), `Rejected` (considered and turned down).
 > - **Read-before-change:** Always read `DECISIONS.md` before changing storage, hosting, auth, model configuration, or viewport layer behavior.
 
 ---
