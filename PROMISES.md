@@ -1,4 +1,4 @@
-# Promise Index (P1–P42)
+# Promise Index (P1–P43)
 
 Every behavioral promise in SkeinLite is guarded by a real automated test in [`tests/test_promises.py`](tests/test_promises.py).
 
@@ -46,3 +46,4 @@ Every behavioral promise in SkeinLite is guarded by a real automated test in [`t
 | P40 | A reply cut off at the length limit never runs a tool, and never shows a raw `<emission>` tag or the text before it | `test_p40_capped_replies_never_run_tools_or_show_raw_tags` |
 | P41 | A cut-off reply drops only the text before its first opening tag; tools lists stay byte-identical across rounds; a non-network error or a capped untagged reply makes one call; the per-exchange layout holds over a real lifecycle | `test_p41_cutoff_tags_and_test_strength` |
 | P42 | A browser that hangs up before the reply is sent causes no error report; a client that stalls while sending its request is dropped after a time limit; the page gives up after 150 s and offers to resend the same message | `test_p42a_client_hangup_is_quiet`, `test_p42b_stalled_client_is_dropped`, `test_p42c_page_gives_up_and_resends_same_message` |
+| P43 | Forgetting a turn leaves its text in neither the database file nor its `-wal` file; forget refuses a turn whose forgetting would bring a removed note back and says which turn to forget first; and the dry run lists other turns that still mention the forgotten item. An item that came from an import blocks its removal turn with a message saying so, and a busy database defers the disk cleanup and says so. | `test_p43a_forget_leaves_no_text_on_disk`, `test_p43b_forget_refuses_to_bring_removed_item_back`, `test_p43c_dry_run_lists_other_turns_mentioning_the_item`, `test_p43d_import_item_removal_blocked_with_honest_message`, `test_p43e_disk_cleanup_deferred_when_reader_holds_snapshot` |
