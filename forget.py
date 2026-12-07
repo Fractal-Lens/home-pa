@@ -26,6 +26,7 @@ if str(REPO_ROOT) not in sys.path:
 from skein.errors import SkeinIntegrityError
 from skein.ledger import LedgerEntry, SQLiteLedger, verify_chain
 from skein.raw_pile import (
+    REMOVED_TEXT,
     canonical_raw_json,
     collect_raw_refs,
     dead_refs_from_entries,
@@ -34,6 +35,7 @@ from skein.raw_pile import (
     is_ref_removed,
     remove_raw,
 )
+from skein.tools.notes import note_key, normalize_note_text, replay_notes_entries
 
 DEFAULT_DB = REPO_ROOT / "pa_chat.sqlite3"
 DEFAULT_SESSION = "sess_local_pa_default"
@@ -112,6 +114,113 @@ def _find_matching_turns(turns: Sequence[_TurnRecord], query: str) -> list[_Turn
         if any(needle in blob.casefold() for blob in _turn_search_blobs(turn)):
             matches.append(turn)
     return matches
+
+
+def _live_turn_text_blobs(turn: _TurnRecord) -> list[str]:
+    blobs: list[str] = []
+    for key in ("player_input", "emission"):
+        val = str(turn.commit_hydrated.payload.get(key, ""))
+        if val and val != REMOVED_TEXT:
+            blobs.append(val)
+    for _, tc_hydrated in turn.tool_calls:
+        for field_name in ("inputs", "result"):
+            val = tc_hydrated.payload.get(field_name)
+            if isinstance(val, str):
+                if val and val != REMOVED_TEXT:
+                    blobs.append(val)
+            elif val is not None:
+                blobs.append(canonical_raw_json(val))
+    return blobs
+
+
+def _find_resurrected_notes(
+    turns: Sequence[_TurnRecord],
+    hydrated: Sequence[LedgerEntry],
+    target_turn: _TurnRecord,
+) -> list[tuple[str, str, list[int]]]:
+    """Return `(list_name, item, saved_in_turns)` for items forgetting `target_turn` would revive."""
+    target_tool_seqs = {tc_s.seq for tc_s, _ in target_turn.tool_calls}
+    if not target_tool_seqs:
+        return []
+
+    notes_now = replay_notes_entries(hydrated)
+    notes_without = replay_notes_entries(
+        [entry for entry in hydrated if entry.seq not in target_tool_seqs]
+    )
+    now_pairs = {
+        (note_key(list_name), note_key(item))
+        for list_name, items in notes_now.items()
+        for item in items
+    }
+
+    resurrected: list[tuple[str, str, list[int]]] = []
+    for list_name, items in notes_without.items():
+        lk = note_key(list_name)
+        for item in items:
+            ik = note_key(item)
+            if (lk, ik) in now_pairs:
+                continue
+            saved_turns: list[int] = []
+            for turn in turns:
+                if turn.turn == target_turn.turn:
+                    continue
+                for _, tc_h in turn.tool_calls:
+                    if str(tc_h.payload.get("name", "")) != "save_note":
+                        continue
+                    inputs = tc_h.payload.get("inputs")
+                    result = tc_h.payload.get("result")
+                    if (
+                        not isinstance(inputs, Mapping)
+                        or not isinstance(result, Mapping)
+                        or result.get("error")
+                    ):
+                        continue
+                    s_list = normalize_note_text(
+                        str(result.get("list_name") or inputs.get("list_name", ""))
+                    )
+                    s_item = normalize_note_text(
+                        str(result.get("item") or inputs.get("item", ""))
+                    )
+                    if note_key(s_list) == lk and note_key(s_item) == ik:
+                        if turn.turn not in saved_turns:
+                            saved_turns.append(turn.turn)
+            resurrected.append((list_name, item, saved_turns))
+    return resurrected
+
+
+def _find_other_mention_turns(
+    turns: Sequence[_TurnRecord],
+    target_turn: _TurnRecord,
+) -> list[tuple[str, list[int]]]:
+    """For each note item touched by `target_turn`, list other turns whose live text mentions it."""
+    touched_items: list[str] = []
+    seen_keys: set[str] = set()
+    for _, tc_h in target_turn.tool_calls:
+        tool_name = str(tc_h.payload.get("name", ""))
+        if tool_name not in ("save_note", "remove_note"):
+            continue
+        inputs = tc_h.payload.get("inputs")
+        result = tc_h.payload.get("result")
+        if not isinstance(inputs, Mapping) or not isinstance(result, Mapping) or result.get("error"):
+            continue
+        item_text = normalize_note_text(str(result.get("item") or inputs.get("item", "")))
+        ik = note_key(item_text)
+        if ik and ik not in seen_keys:
+            seen_keys.add(ik)
+            touched_items.append(item_text)
+
+    mentions: list[tuple[str, list[int]]] = []
+    for item_text in touched_items:
+        needle = item_text.casefold()
+        other_turns = [
+            turn.turn
+            for turn in turns
+            if turn.turn != target_turn.turn
+            and any(needle in blob.casefold() for blob in _live_turn_text_blobs(turn))
+        ]
+        if other_turns:
+            mentions.append((item_text, other_turns))
+    return mentions
 
 
 def _collect_turn_targets(
@@ -296,6 +405,8 @@ def main(argv: list[str] | None = None) -> int:
                 by_key[key] = (labels, item.preview)
                 dedup_removable.append((item.entry_seq, item.fingerprint, labels, item.preview))
 
+    blocked = _find_resurrected_notes(turns, hydrated, target_turn)
+
     if not args.yes:
         print(f"Dry run for turn {turn_num} (no changes made; pass --yes to remove):")
         print(
@@ -309,7 +420,30 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"  [already removed] {item.label} ({item.fingerprint})")
             else:
                 print(f"  [would remove] {item.label} ({item.fingerprint}): {item.preview}")
+        for list_name, item_name, saved_turns in blocked:
+            m_label = ", ".join(str(m) for m in saved_turns) if saved_turns else "earlier"
+            print(
+                f'[blocked] Forgetting turn {turn_num} alone would bring back "{item_name}" '
+                f"on {list_name} (saved in turn {m_label}). "
+                f"Forget turn {m_label} first, then turn {turn_num}."
+            )
+        for _, other_turns in _find_other_mention_turns(turns, target_turn):
+            t_list = ", ".join(str(t) for t in other_turns)
+            print(
+                f"Also mentioned in turn(s) {t_list}: "
+                "forget those too if you want this text gone."
+            )
         return 0
+
+    if blocked:
+        for list_name, item_name, saved_turns in blocked:
+            m_label = ", ".join(str(m) for m in saved_turns) if saved_turns else "earlier"
+            print(
+                f'[blocked] Forgetting turn {turn_num} alone would bring back "{item_name}" '
+                f"on {list_name} (saved in turn {m_label}). "
+                f"Forget turn {m_label} first, then turn {turn_num}."
+            )
+        return 2
 
     if not dedup_removable:
         print(f"Nothing to remove for turn {turn_num} (already removed or stored inline).")
@@ -325,6 +459,19 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(f"Removed {', '.join(labels)} ({fp}, tombstone seq={tombstone.seq}): {preview}")
     print(f"Removed {len(dedup_removable)} raw item(s) for turn {turn_num}.")
+
+    cleanup_ledger = SQLiteLedger(args.db)
+    try:
+        cleaned = cleanup_ledger.checkpoint_truncate()
+    finally:
+        cleanup_ledger.close()
+    if cleaned:
+        print("Disk cleanup: done.")
+    else:
+        print(
+            "Disk cleanup: deferred (another connection is busy); "
+            "the text clears at the next checkpoint."
+        )
     return 0
 
 

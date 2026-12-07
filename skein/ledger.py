@@ -240,6 +240,7 @@ class SQLiteLedger:
         return self._db_path
 
     def _init_schema(self) -> None:
+        self._conn.execute("PRAGMA secure_delete=ON")
         if self._db_path != ":memory:":
             self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute(
@@ -799,6 +800,11 @@ class SQLiteLedger:
             (session_id,),
         ).fetchone()
         return self._row_to_entry(row) if row is not None else None
+
+    def checkpoint_truncate(self) -> bool:
+        """Checkpoint and truncate the WAL file; return True when not blocked (busy == 0)."""
+        row = self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+        return row is not None and int(row[0]) == 0
 
     def close(self) -> None:
         self._conn.close()
