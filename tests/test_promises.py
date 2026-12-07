@@ -6643,3 +6643,203 @@ def test_p42a_client_hangup_is_quiet(
         assert b"500" in buf.getvalue()
     finally:
         server.server_close()
+
+
+# ---------------------------------------------------------------------------
+# P43. Forget leaves no text on disk, refuses note resurrection, and warns
+#      about other turns mentioning the forgotten item (F18, F19)
+# ---------------------------------------------------------------------------
+def _run_p43_scripted_turns(
+    db_path: Path,
+    sid: str,
+    turns_spec: list[tuple[str, str, dict[str, Any], str]],
+) -> dict[str, tuple[str, ...]]:
+    """Run scripted tool-calling turns through SkeinEngine.run_turn and close the ledger."""
+    cartridge = load_cartridge(CARTRIDGE_PATH)
+    step = {"turn_idx": 0, "round": 0}
+
+    def scripted_transport(
+        url: str, headers: dict[str, str], payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        _, tool_name, tool_args, reply_text = turns_spec[step["turn_idx"]]
+        if step["round"] == 0:
+            step["round"] = 1
+            return {
+                "output": [
+                    {
+                        "type": "function_call",
+                        "call_id": f"p43_call_{step['turn_idx'] + 1}",
+                        "name": tool_name,
+                        "arguments": json.dumps(tool_args),
+                    }
+                ],
+                "usage": {
+                    "input_tokens": 200,
+                    "output_tokens": 15,
+                    "input_tokens_details": {"cached_tokens": 0},
+                },
+            }
+        return _ok_response(reply_text)
+
+    tools = build_default_tool_registry(db_path=db_path, now_fn=lambda: FIXED_UTC)
+    seat = OpenAINarratorSeat(
+        api_key="sk-test-fake",
+        tool_registry=tools,
+        transport=scripted_transport,
+    )
+    ledger = SQLiteLedger(db_path)
+    engine = SkeinEngine(cartridge, ledger, narrator_seat=seat, tool_registry=tools)
+    try:
+        for idx, (user_msg, _, _, _) in enumerate(turns_spec):
+            step["turn_idx"] = idx
+            step["round"] = 0
+            out = engine.run_turn(sid, user_msg, now_utc=FIXED_UTC)
+            assert out.verdict == "commit"
+        _, state = engine.replay_state(sid)
+        return state.notes
+    finally:
+        ledger.close()
+
+
+def test_p43a_forget_leaves_no_text_on_disk(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import forget as forget_cli
+
+    db_path = tmp_path / "p43a_disk_cleanup.sqlite3"
+    wal_path = Path(f"{db_path}-wal")
+    sid = "sess_p43a_disk_clean_001"
+    marker = "zebra-quartz-7731"
+
+    notes = _run_p43_scripted_turns(
+        db_path,
+        sid,
+        [
+            (
+                f"Save {marker} to private",
+                "save_note",
+                {"list_name": "private", "item": marker},
+                f"Saved {marker} to private.",
+            )
+        ],
+    )
+    assert notes == {"private": (marker,)}
+
+    # Keep a second SQLiteLedger connection open and idle (like an in-flight server process)
+    # so SQLite cannot clean up WAL files simply on last-connection close.
+    idle_ledger = SQLiteLedger(db_path)
+    try:
+        capsys.readouterr()
+        rc = forget_cli.main(["--db", str(db_path), "--session", sid, "--turn", "1", "--yes"])
+        assert rc == 0
+
+        marker_bytes = marker.encode("utf-8")
+        db_bytes = db_path.read_bytes()
+        wal_bytes = wal_path.read_bytes() if wal_path.exists() else b""
+        assert marker_bytes not in db_bytes, f"{marker!r} still found in {db_path.name}"
+        assert marker_bytes not in wal_bytes, f"{marker!r} still found in {wal_path.name}"
+
+        fresh = SQLiteLedger(db_path)
+        try:
+            row = fresh._conn.execute("PRAGMA secure_delete").fetchone()
+            assert row is not None and int(row[0]) == 1
+        finally:
+            fresh.close()
+    finally:
+        idle_ledger.close()
+
+
+def test_p43b_forget_refuses_to_bring_removed_item_back(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import forget as forget_cli
+
+    db_path = tmp_path / "p43b_resurrect.sqlite3"
+    sid = "sess_p43b_resurrect_0002"
+    cartridge = load_cartridge(CARTRIDGE_PATH)
+
+    notes = _run_p43_scripted_turns(
+        db_path,
+        sid,
+        [
+            ("Add milk to groceries", "save_note", {"list_name": "groceries", "item": "milk"}, "Saved milk."),
+            ("Add eggs to groceries", "save_note", {"list_name": "groceries", "item": "eggs"}, "Saved eggs."),
+            ("Remove milk from groceries", "remove_note", {"list_name": "groceries", "item": "milk"}, "Removed milk."),
+        ],
+    )
+    assert notes == {"groceries": ("eggs",)}
+
+    def _inspect() -> tuple[list[Any], dict[str, tuple[str, ...]]]:
+        chk = SQLiteLedger(db_path)
+        try:
+            stored = chk.read_all(sid)
+            verify_chain(stored)
+            _, st = SkeinEngine(cartridge, chk).replay_state(sid)
+            return stored, st.notes
+        finally:
+            chk.close()
+
+    # 1. Dry run --turn 3: returns 0; output contains "[blocked]", "milk", "turn 1"; nothing changes.
+    capsys.readouterr()
+    rc_dry = forget_cli.main(["--db", str(db_path), "--session", sid, "--turn", "3"])
+    out_dry = capsys.readouterr().out
+    assert rc_dry == 0
+    assert "[blocked]" in out_dry
+    assert "milk" in out_dry.lower()
+    assert "turn 1" in out_dry.lower()
+    stored_after_dry, notes_after_dry = _inspect()
+    assert [e for e in stored_after_dry if e.event_type == "raw_removed"] == []
+    assert notes_after_dry == {"groceries": ("eggs",)}
+
+    # 2. --turn 3 --yes: returns 2; no raw_removed event added; notes still {"groceries": ("eggs",)}.
+    capsys.readouterr()
+    rc_blocked = forget_cli.main(["--db", str(db_path), "--session", sid, "--turn", "3", "--yes"])
+    out_blocked = capsys.readouterr().out
+    assert rc_blocked == 2
+    assert "[blocked]" in out_blocked
+    stored_after_blk, notes_after_blk = _inspect()
+    assert [e for e in stored_after_blk if e.event_type == "raw_removed"] == []
+    assert notes_after_blk == {"groceries": ("eggs",)}
+
+    # 3. Forgetting turn 1 first, then turn 3, succeeds and keeps notes == {"groceries": ("eggs",)}.
+    assert forget_cli.main(["--db", str(db_path), "--session", sid, "--turn", "1", "--yes"]) == 0
+    assert forget_cli.main(["--db", str(db_path), "--session", sid, "--turn", "3", "--yes"]) == 0
+    _, notes_final = _inspect()
+    assert notes_final == {"groceries": ("eggs",)}
+
+
+def test_p43c_dry_run_lists_other_turns_mentioning_the_item(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import forget as forget_cli
+
+    db_path = tmp_path / "p43c_mentions.sqlite3"
+    sid = "sess_p43c_mentions_00003"
+
+    notes = _run_p43_scripted_turns(
+        db_path,
+        sid,
+        [
+            ("Add milk to groceries", "save_note", {"list_name": "groceries", "item": "milk"}, "Saved milk."),
+            ("Show my lists", "get_notes", {}, "Here are your lists."),
+            ("Add bread to bakery", "save_note", {"list_name": "bakery", "item": "bread"}, "Saved bread."),
+        ],
+    )
+    assert notes == {"bakery": ("bread",), "groceries": ("milk",)}
+
+    capsys.readouterr()
+    rc = forget_cli.main(["--db", str(db_path), "--session", sid, "--turn", "1"])
+    out = capsys.readouterr().out
+    assert rc == 0
+    mention_lines = [
+        line.strip()
+        for line in out.splitlines()
+        if line.strip().startswith("Also mentioned in turn")
+    ]
+    assert mention_lines, f"Expected a line starting with 'Also mentioned in turn' in:\n{out}"
+    assert any("2" in line and "3" not in line for line in mention_lines), (
+        f"Expected mention line naming turn 2 and not turn 3, got: {mention_lines}"
+    )
