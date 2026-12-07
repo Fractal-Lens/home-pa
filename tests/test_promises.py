@@ -6843,3 +6843,122 @@ def test_p43c_dry_run_lists_other_turns_mentioning_the_item(
     assert any("2" in line and "3" not in line for line in mention_lines), (
         f"Expected mention line naming turn 2 and not turn 3, got: {mention_lines}"
     )
+
+
+def test_p43d_import_item_removal_blocked_with_honest_message(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import forget as forget_cli
+
+    db_path = tmp_path / "p43d_import_block.sqlite3"
+    sid = "sess_p43d_import_blk_004"
+    cartridge = load_cartridge(CARTRIDGE_PATH)
+
+    init_ledger = SQLiteLedger(db_path)
+    try:
+        init_ledger.append(
+            sid,
+            "notes_import",
+            {"lists": {"groceries": ["milk", "eggs"]}},
+            chronos_ts="2026-11-21T17:30:00Z",
+        )
+    finally:
+        init_ledger.close()
+
+    notes = _run_p43_scripted_turns(
+        db_path,
+        sid,
+        [
+            ("Remove milk from groceries", "remove_note", {"list_name": "groceries", "item": "milk"}, "Removed milk."),
+        ],
+    )
+    assert notes == {"groceries": ("eggs",)}
+
+    def _inspect() -> tuple[list[Any], dict[str, tuple[str, ...]]]:
+        chk = SQLiteLedger(db_path)
+        try:
+            stored = chk.read_all(sid)
+            verify_chain(stored)
+            _, st = SkeinEngine(cartridge, chk).replay_state(sid)
+            return stored, st.notes
+        finally:
+            chk.close()
+
+    # 1. Dry run of the removal turn: returns 0; honest import message, no bogus "saved in turn" / "Forget turn".
+    capsys.readouterr()
+    rc_dry = forget_cli.main(["--db", str(db_path), "--session", sid, "--turn", "1"])
+    out_dry = capsys.readouterr().out
+    assert rc_dry == 0
+    assert "[blocked]" in out_dry
+    assert "milk" in out_dry.lower()
+    assert "import" in out_dry.lower()
+    assert "saved in turn" not in out_dry
+    assert "Forget turn" not in out_dry
+
+    # 2. --yes on that turn: returns 2; no raw_removed event added; notes unchanged.
+    capsys.readouterr()
+    rc_yes = forget_cli.main(["--db", str(db_path), "--session", sid, "--turn", "1", "--yes"])
+    out_yes = capsys.readouterr().out
+    assert rc_yes == 2
+    assert "[blocked]" in out_yes
+    assert "import" in out_yes.lower()
+    assert "saved in turn" not in out_yes
+    assert "Forget turn" not in out_yes
+    stored_after, notes_after = _inspect()
+    assert [e for e in stored_after if e.event_type == "raw_removed"] == []
+    assert notes_after == {"groceries": ("eggs",)}
+
+
+def test_p43e_disk_cleanup_deferred_when_reader_holds_snapshot(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import forget as forget_cli
+    from skein.raw_pile import collect_raw_refs
+
+    db_path = tmp_path / "p43e_deferred_wal.sqlite3"
+    sid = "sess_p43e_deferred_00005"
+
+    notes = _run_p43_scripted_turns(
+        db_path,
+        sid,
+        [
+            (
+                "Save copper-owl-9912 to private",
+                "save_note",
+                {"list_name": "private", "item": "copper-owl-9912"},
+                "Saved copper-owl-9912.",
+            )
+        ],
+    )
+    assert notes == {"private": ("copper-owl-9912",)}
+
+    pre = SQLiteLedger(db_path)
+    try:
+        turn1_fps = collect_raw_refs(pre.read_all(sid))
+        assert len(turn1_fps) >= 4
+    finally:
+        pre.close()
+
+    # Hold an active read snapshot on a separate plain sqlite3 connection so WAL truncation is busy.
+    reader = sqlite3.connect(str(db_path), isolation_level=None)
+    try:
+        reader.execute("BEGIN")
+        row = reader.execute("SELECT COUNT(*) FROM ledger_entries").fetchone()
+        assert row is not None and int(row[0]) > 0
+
+        capsys.readouterr()
+        rc = forget_cli.main(["--db", str(db_path), "--session", sid, "--turn", "1", "--yes"])
+        out = capsys.readouterr().out
+        assert rc == 0
+        assert "Disk cleanup: deferred" in out
+
+        chk = SQLiteLedger(db_path)
+        try:
+            assert chk.read_raw(turn1_fps) == {}
+        finally:
+            chk.close()
+    finally:
+        reader.execute("ROLLBACK")
+        reader.close()
