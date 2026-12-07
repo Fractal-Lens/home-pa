@@ -188,6 +188,26 @@ def _find_resurrected_notes(
     return resurrected
 
 
+def _format_blocked_line(
+    turn_num: int,
+    list_name: str,
+    item_name: str,
+    saved_turns: Sequence[int],
+) -> str:
+    if not saved_turns:
+        return (
+            f'[blocked] Forgetting turn {turn_num} would bring back "{item_name}" '
+            f"on {list_name}, which came from an import, not from a turn. "
+            "This turn can't be forgotten without bringing it back."
+        )
+    m_label = ", ".join(str(m) for m in saved_turns)
+    return (
+        f'[blocked] Forgetting turn {turn_num} alone would bring back "{item_name}" '
+        f"on {list_name} (saved in turn {m_label}). "
+        f"Forget turn {m_label} first, then turn {turn_num}."
+    )
+
+
 def _find_other_mention_turns(
     turns: Sequence[_TurnRecord],
     target_turn: _TurnRecord,
@@ -421,12 +441,7 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 print(f"  [would remove] {item.label} ({item.fingerprint}): {item.preview}")
         for list_name, item_name, saved_turns in blocked:
-            m_label = ", ".join(str(m) for m in saved_turns) if saved_turns else "earlier"
-            print(
-                f'[blocked] Forgetting turn {turn_num} alone would bring back "{item_name}" '
-                f"on {list_name} (saved in turn {m_label}). "
-                f"Forget turn {m_label} first, then turn {turn_num}."
-            )
+            print(_format_blocked_line(turn_num, list_name, item_name, saved_turns))
         for _, other_turns in _find_other_mention_turns(turns, target_turn):
             t_list = ", ".join(str(t) for t in other_turns)
             print(
@@ -437,12 +452,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if blocked:
         for list_name, item_name, saved_turns in blocked:
-            m_label = ", ".join(str(m) for m in saved_turns) if saved_turns else "earlier"
-            print(
-                f'[blocked] Forgetting turn {turn_num} alone would bring back "{item_name}" '
-                f"on {list_name} (saved in turn {m_label}). "
-                f"Forget turn {m_label} first, then turn {turn_num}."
-            )
+            print(_format_blocked_line(turn_num, list_name, item_name, saved_turns))
         return 2
 
     if not dedup_removable:
