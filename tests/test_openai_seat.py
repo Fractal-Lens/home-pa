@@ -121,7 +121,7 @@ def test_openai_seat_defaults_to_gpt61_terra_and_sends_configured_parameters(
 
     out = engine.run_turn("sess_live_pa_01", "Morning!", now_utc=FIXED_UTC)
 
-    assert DEFAULT_MODEL == "gpt-6.1-terra"
+    assert DEFAULT_MODEL == "gpt-6-luna"
     assert out.verdict == "commit"
     assert out.emission == "Good morning! Ready whenever you are."
     assert len(captured_requests) == 1
@@ -131,7 +131,7 @@ def test_openai_seat_defaults_to_gpt61_terra_and_sends_configured_parameters(
     assert req["headers"]["Authorization"] == "Bearer sk-test-fake"
 
     body = req["payload"]
-    assert body["model"] == "gpt-6.1-terra"
+    assert body["model"] == "gpt-6-luna"
     assert body["service_tier"] == "default"
     assert body["reasoning"] == {"effort": "low"}
     assert "summary" not in body["reasoning"]
@@ -166,7 +166,7 @@ def test_openai_seat_defaults_to_gpt61_terra_and_sends_configured_parameters(
     assert "sess_live_pa_01" not in body["input"][0]["content"][0]["text"]
 
     assert seat.last_usage is not None
-    assert seat.last_usage.model == "gpt-6.1-terra"
+    assert seat.last_usage.model == "gpt-6-luna"
     assert seat.last_usage.input_tokens == 1280
     assert seat.last_usage.cached_tokens == 1024
     assert seat.last_usage.output_tokens == 14

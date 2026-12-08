@@ -38,6 +38,7 @@
 - **Status update (2026-11-26):** Emission-tag retry behavior superseded by ADR-014 on 2026-11-26; OpenAI request packaging and explicit prompt caching updated by ADR-020 on 2026-11-26.
 - **Status update (2026-11-30):** Verbosity, output cap, timeout and timeout-retry behavior updated by ADR-027 on 2026-11-30.
 - **Status update (2026-12-01):** Production runs `gpt-6-luna` via `OPENAI_MODEL` in the server `.env` since 2026-12-01 (decided 2026-11-27 after hand testing); the code default stays `gpt-6.1-terra` until a later ADR changes it together with the tests that pin it.
+- **Status update (2026-12-08):** the code default is now `gpt-6-luna` (12-05 MF1A, ADR-033), and `app.py` and `chat.py` refuse at startup any model not on the small-model list (`gpt-6-luna`) unless `MODEL_OVERRIDE` in `.env` names that exact model (12-08 SM1A, OV1A; guarded by P44). The tests that pinned `gpt-6.1-terra` as the default were corrected in their own commit with this line.
 
 ---
 
