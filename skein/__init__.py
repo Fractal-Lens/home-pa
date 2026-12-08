@@ -1,4 +1,4 @@
-"""Skein 2.1 deterministic harness core (zero third-party dependencies)."""
+"""Skein 2.1 deterministic harness core (Python stdlib + tzdata)."""
 
 from skein.canon import (
     HASH_METHOD,
