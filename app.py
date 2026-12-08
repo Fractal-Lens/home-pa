@@ -49,7 +49,12 @@ from adapters.firebase_auth import (
     parse_allowed_emails,
     parse_allowed_hosts,
 )
-from adapters.openai_seat import DEFAULT_MODEL, OpenAINarratorSeat
+from adapters.openai_seat import (
+    DEFAULT_MODEL,
+    OpenAINarratorSeat,
+    check_model_allowed,
+    resolve_model_name,
+)
 from skein import (
     CommandContext,
     CommandRegistry,
@@ -731,6 +736,9 @@ def main(argv: list[str] | None = None) -> int:
         session_id=args.session,
     )
     try:
+        model_name = resolve_model_name(args.model)
+        if check_model_allowed(model_name):
+            print(f"Model override in use: {model_name} (MODEL_OVERRIDE).")
         seat = OpenAINarratorSeat(
             model=args.model,
             allow_untagged_fallback=True,

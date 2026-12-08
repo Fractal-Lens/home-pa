@@ -39,7 +39,8 @@ Configure via `.env` (loaded automatically on startup) or environment variables.
 | Variable | Example / Default | Required | Purpose |
 | --- | --- | --- | --- |
 | `OPENAI_API_KEY` | `sk-...` | Yes (live chat) | OpenAI API key for `/v1/responses`. |
-| `OPENAI_MODEL` | `gpt-6.1-terra` | No | Model name used by `adapters/openai_seat.py`. |
+| `OPENAI_MODEL` | `gpt-6-luna` | No | Model name used by `adapters/openai_seat.py`. |
+| `MODEL_OVERRIDE` | *(unset)* | No | Allows one model that isn't on the small-model list; must match `OPENAI_MODEL` exactly. Unset by default. |
 | `OPENAI_SERVICE_TIER` | `default` | No | OpenAI speed tier (`default` = Standard speed). |
 | `OPENAI_API_BASE` | `https://api.openai.com/v1` | No | Override OpenAI Responses API base URL. |
 | `OPENAI_CACHE_MARKERS` | `auto` (`auto` \| `on` \| `off`) | No | Explicit prompt-cache markers (`auto` enables them for `gpt-6*` and `gpt-5.6*`). |

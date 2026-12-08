@@ -6962,3 +6962,103 @@ def test_p43e_disk_cleanup_deferred_when_reader_holds_snapshot(
     finally:
         reader.execute("ROLLBACK")
         reader.close()
+
+
+# ---------------------------------------------------------------------------
+# P44. Default model is gpt-6-luna; startup refuses unlisted models without
+#      exact MODEL_OVERRIDE (12-05 MF1A, 12-08 SM1A & OV1A)
+# ---------------------------------------------------------------------------
+def test_p44a_default_model_is_luna(monkeypatch: pytest.MonkeyPatch) -> None:
+    import adapters.openai_seat as openai_seat
+
+    monkeypatch.delenv("OPENAI_MODEL", raising=False)
+    assert openai_seat.DEFAULT_MODEL == "gpt-6-luna"
+    seat = openai_seat.OpenAINarratorSeat(api_key="sk-test-fake")
+    assert seat.model == "gpt-6-luna"
+
+
+def test_p44b_startup_refuses_unlisted_model(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import builtins
+    import app as app_mod
+    import chat as chat_mod
+
+    monkeypatch.setattr(app_mod, "load_dotenv", lambda *args, **kwargs: {})
+    monkeypatch.setattr(chat_mod, "load_dotenv", lambda *args, **kwargs: {})
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-fake")
+    monkeypatch.delenv("OPENAI_MODEL", raising=False)
+    monkeypatch.delenv("MODEL_OVERRIDE", raising=False)
+    monkeypatch.delenv("ALLOWED_EMAILS", raising=False)
+    monkeypatch.delenv("ALLOWED_HOSTS", raising=False)
+
+    server_stub_calls = {"n": 0}
+
+    def _refuse_create_server(*args: Any, **kwargs: Any) -> Any:
+        server_stub_calls["n"] += 1
+        raise AssertionError("create_server should not be called for an unlisted model")
+
+    monkeypatch.setattr(app_mod, "create_server", _refuse_create_server)
+
+    capsys.readouterr()
+    rc_app = app_mod.main(
+        [
+            "--model",
+            "gpt-6.1-terra",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            "0",
+            "--db",
+            str(tmp_path / "p44.sqlite3"),
+        ]
+    )
+    err_app = capsys.readouterr().err
+    assert rc_app == 1
+    assert "gpt-6.1-terra" in err_app
+    assert "MODEL_OVERRIDE" in err_app
+    assert server_stub_calls["n"] == 0
+
+    input_calls = {"n": 0}
+
+    def _refuse_input(*args: Any, **kwargs: Any) -> str:
+        input_calls["n"] += 1
+        raise AssertionError("input() should not be called for an unlisted model")
+
+    monkeypatch.setattr(builtins, "input", _refuse_input)
+
+    capsys.readouterr()
+    rc_chat = chat_mod.main(
+        [
+            "--model",
+            "gpt-6.1-terra",
+            "--db",
+            str(tmp_path / "p44dev.sqlite3"),
+        ]
+    )
+    err_chat = capsys.readouterr().err
+    assert rc_chat == 1
+    assert "gpt-6.1-terra" in err_chat
+    assert "MODEL_OVERRIDE" in err_chat
+    assert input_calls["n"] == 0
+
+
+def test_p44c_override_allows_only_its_named_model() -> None:
+    import adapters.openai_seat as openai_seat
+
+    check = getattr(openai_seat, "check_model_allowed", None)
+    assert callable(check), "adapters.openai_seat.check_model_allowed is missing"
+
+    assert check("gpt-6-luna", {}) is False
+
+    with pytest.raises(ValueError) as exc_unlisted:
+        check("gpt-6.1-terra", {})
+    assert "gpt-6.1-terra" in str(exc_unlisted.value)
+    assert "MODEL_OVERRIDE" in str(exc_unlisted.value)
+
+    assert check("gpt-6.1-terra", {"MODEL_OVERRIDE": "gpt-6.1-terra"}) is True
+
+    with pytest.raises(ValueError):
+        check("gpt-4.1", {"MODEL_OVERRIDE": "gpt-6.1-terra"})

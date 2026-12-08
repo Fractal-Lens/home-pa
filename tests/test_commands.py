@@ -201,7 +201,7 @@ def test_diagnostic_command_does_not_call_openai_mutate_sqlite_or_change_p0_p3(
         assert result is not None
         assert result.ok is True
         text = result.output
-        assert "gpt-6.1-terra" in text
+        assert "gpt-6-luna" in text
         assert "service_tier=default" in text
         assert "low" in text
         assert "medium" in text
@@ -279,7 +279,7 @@ def test_web_app_routes_local_commands_without_calling_model_or_saving_history(
     try:
         # 1. `skein: diagnostic` runs locally, zero API calls, zero history entries.
         r_diag = post_chat("skein: diagnostic")
-        assert "gpt-6.1-terra" in str(r_diag["reply"])
+        assert "gpt-6-luna" in str(r_diag["reply"])
         assert "service_tier=default" in str(r_diag["reply"])
         assert api_calls == 0
         assert get_history() == []
@@ -294,7 +294,7 @@ def test_web_app_routes_local_commands_without_calling_model_or_saving_history(
 
         # 3. Mixed-case `SKEIN: diagnostic` also dispatches locally with zero API calls.
         r_cap = post_chat("SKEIN: diagnostic")
-        assert "gpt-6.1-terra" in str(r_cap["reply"])
+        assert "gpt-6-luna" in str(r_cap["reply"])
         assert api_calls == 0
         assert get_history() == []
 
