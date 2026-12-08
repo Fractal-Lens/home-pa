@@ -5,7 +5,7 @@ Run with:
     py chat.py --debug   (shows per-turn band, frozen hash, and token/cache stats)
 
 Expects `OPENAI_API_KEY` in a local `.env` file or the environment (and
-optionally `OPENAI_MODEL`, defaulting to `gpt-6.1-terra`, and
+optionally `OPENAI_MODEL`, defaulting to `gpt-6-luna`, and
 `OPENAI_SERVICE_TIER`, defaulting to `default`). Stores stateful
 conversation history in a local append-only SQLite ledger (`pa_dev.sqlite3`).
 """
@@ -22,7 +22,12 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from adapters.env import load_dotenv
-from adapters.openai_seat import DEFAULT_MODEL, OpenAINarratorSeat
+from adapters.openai_seat import (
+    DEFAULT_MODEL,
+    OpenAINarratorSeat,
+    check_model_allowed,
+    resolve_model_name,
+)
 from skein import (
     CommandContext,
     SQLiteLedger,
@@ -82,12 +87,15 @@ def main(argv: list[str] | None = None) -> int:
         session_id=session_id,
     )
     try:
+        model_name = resolve_model_name(args.model)
+        if check_model_allowed(model_name):
+            print(f"Model override in use: {model_name} (MODEL_OVERRIDE).")
         seat = OpenAINarratorSeat(
             model=args.model,
             allow_untagged_fallback=True,
             tool_registry=tools,
         )
-    except RuntimeError as exc:
+    except (RuntimeError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 

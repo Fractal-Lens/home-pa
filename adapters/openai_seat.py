@@ -5,7 +5,7 @@ seat files implementing NarratorSeat, each with its own caching rules.
 
 Zero third-party dependencies (stdlib urllib + json only) so `py app.py` and
 `py chat.py` run directly without extra packages:
-- Default model: `gpt-6.1-terra`
+- Default model: `gpt-6-luna`
 - Configures Standard speed via `service_tier="default"` (overridable via
   `OPENAI_SERVICE_TIER`, overriding any project-level Fast default),
   `reasoning={"effort": "low"}` (no summary), and `text={"verbosity": "medium"}`
@@ -24,7 +24,7 @@ Zero third-party dependencies (stdlib urllib + json only) so `py app.py` and
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import email.utils
@@ -42,7 +42,8 @@ from skein.canon import canonicalize, parse as parse_xml
 from skein.tools.registry import ToolRegistry
 from skein.viewport import Viewport
 
-DEFAULT_MODEL = "gpt-6.1-terra"
+DEFAULT_MODEL = "gpt-6-luna"
+SMALL_MODELS = ("gpt-6-luna",)
 DEFAULT_SERVICE_TIER = "default"
 DEFAULT_REASONING_EFFORT = "low"
 DEFAULT_VERBOSITY = "medium"
@@ -70,6 +71,38 @@ _CAPPED_EMPTY_ERROR = (
 _TIMEOUT_ERROR = "The model took too long to answer."
 
 TransportFn = Callable[[str, dict[str, str], dict[str, Any]], dict[str, Any]]
+
+
+def resolve_model_name(
+    cli_model: str | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> str:
+    """Resolve the model name using the same precedence as OpenAINarratorSeat.__init__."""
+    env = os.environ if environ is None else environ
+    return (cli_model or env.get("OPENAI_MODEL") or "").strip() or DEFAULT_MODEL
+
+
+def check_model_allowed(
+    model: str,
+    environ: Mapping[str, str] | None = None,
+) -> bool:
+    """Check whether a model is on SMALL_MODELS or explicitly permitted via MODEL_OVERRIDE.
+
+    Returns False when the model is on SMALL_MODELS (no override needed), True when
+    MODEL_OVERRIDE matches the model exactly, and raises ValueError otherwise.
+    """
+    clean_model = model.strip()
+    if clean_model in SMALL_MODELS:
+        return False
+    env = os.environ if environ is None else environ
+    override = (env.get("MODEL_OVERRIDE") or "").strip()
+    if clean_model and override == clean_model:
+        return True
+    listed = ", ".join(SMALL_MODELS)
+    raise ValueError(
+        f'Model "{clean_model}" is not on the small-model list ({listed}). '
+        f"To use it anyway, set MODEL_OVERRIDE={clean_model} in .env."
+    )
 
 
 @dataclass(frozen=True)
