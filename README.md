@@ -8,7 +8,7 @@ Deterministic stateful harness surrounding language models: **the model proposes
 * **Sovereign Event Log & Removable Raw Pile:** Append-only SHA-256 hash-chained SQLite ledger (`sha256:ledger-v1`) enforced by SQLite triggers and atomic `append_batch` transactions. Because the chain uses unkeyed SHA-256 (no HMAC key or external head anchor), hash verification catches accidental corruption and broken links—not full chain recomputation or tail truncation by someone with direct database access. User messages, replies, and tool payloads live in the content-addressed `raw_pile` table referenced via `{"$raw": "sha256:raw-v1:<hex>"}` so individual turns can be erased with `forget.py` without breaking the chain.
 * **OpenAI Packaging & Multi-User Auth:** SkeinLite is optimized for OpenAI (`adapters/openai_seat.py` sends `P0–P3` in a `developer` message, splits `P4` at turn boundaries, and places explicit cache breakpoints when supported); other providers or OpenRouter belong in separate `NarratorSeat` adapter files. When authentication is enabled, each signed-in user gets their own private thread and lists derived via HMAC-SHA256 from their account ID, synced across devices.
 
-See [PROMISES.md](PROMISES.md) for the full `P1–P38` promise index and guarding tests, and [DECISIONS.md](DECISIONS.md) for the append-only architectural decision ledger.
+See [PROMISES.md](PROMISES.md) for the full promise index and guarding tests, and [DECISIONS.md](DECISIONS.md) for the append-only architectural decision ledger.
 
 ## Running Locally
 
