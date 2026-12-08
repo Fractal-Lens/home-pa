@@ -13,6 +13,7 @@ conversation history in a local append-only SQLite ledger (`pa_dev.sqlite3`).
 from __future__ import annotations
 
 import argparse
+from collections.abc import Sequence
 from pathlib import Path
 import secrets
 import sys
@@ -42,6 +43,11 @@ DEFAULT_CARTRIDGE = REPO_ROOT / "cartridges" / "pa_v1" / "blueprint.xml"
 DEFAULT_DB = REPO_ROOT / "pa_dev.sqlite3"
 DEFAULT_ENV = REPO_ROOT / ".env"
 DEFAULT_SESSION = "sess_local_pa_default"
+
+
+def format_receipt_lines(receipts: Sequence[str]) -> str:
+    """Format harness receipt lines for terminal display (empty string when none)."""
+    return "\n".join(f"  - {line}" for line in receipts)
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -162,10 +168,18 @@ def main(argv: list[str] | None = None) -> int:
                 continue
 
             if outcome.verdict == "model_error":
-                print(f"\n[error] {outcome.emission}\n")
+                print(f"\n[error] {outcome.emission}")
+                receipt_block = format_receipt_lines(outcome.receipts)
+                if receipt_block:
+                    print(receipt_block)
+                print()
                 continue
 
-            print(f"\nPA> {outcome.emission}\n")
+            print(f"\nPA> {outcome.emission}")
+            receipt_block = format_receipt_lines(outcome.receipts)
+            if receipt_block:
+                print(receipt_block)
+            print()
 
             if seat.last_error:
                 print(f"[api error: {seat.last_error}]\n")

@@ -41,6 +41,7 @@ from skein.raw_pile import (
     externalize_payload,
     hydrate_entries,
 )
+from skein.receipts import NOTHING_SAVED, group_turns, turn_receipts
 from skein.tools.notes import InMemoryNotesStore, apply_note_entry, note_key
 from skein.tools.registry import ToolRegistry
 from skein.viewport import (
@@ -105,6 +106,7 @@ class TurnOutcome:
     emission: str
     viewport: Viewport | None
     state: SessionState
+    receipts: tuple[str, ...] = ()
 
 
 _WEEKDAYS: tuple[str, ...] = (
@@ -747,16 +749,14 @@ class SkeinEngine:
         # 2.0. Promise P21: if this message_id was already committed, return its saved reply
         # immediately without calling the model or billing twice.
         if clean_msg_id is not None:
-            for existing in entries:
-                if (
-                    existing.event_type == "turn_committed"
-                    and existing.payload.get("message_id") == clean_msg_id
-                ):
+            for tc_entries, existing in group_turns(entries):
+                if existing.payload.get("message_id") == clean_msg_id:
                     return TurnOutcome(
                         verdict="commit",
                         emission=str(existing.payload.get("emission", "")),
                         viewport=None,
                         state=state,
+                        receipts=turn_receipts(tc_entries, existing),
                     )
 
         prior_fps = state.last_fingerprints
@@ -883,11 +883,17 @@ class SkeinEngine:
                     if seat_error
                     else "The model sent back an empty reply."
                 )
+                had_staged_write = any(
+                    etype == "tool_call"
+                    and epayload.get("name") in ("save_note", "remove_note")
+                    for etype, epayload in pending_specs
+                )
                 return TurnOutcome(
                     verdict="model_error",
                     emission=error_msg,
                     viewport=None,
                     state=current_state,
+                    receipts=(NOTHING_SAVED,) if had_staged_write else (),
                 )
             emission = cleaned_reply
         else:
@@ -938,10 +944,13 @@ class SkeinEngine:
             raw_items=raw_items,
         )
 
-        _, final_state = self.replay_state(session_id)
+        final_entries, final_state = self.replay_state(session_id)
+        groups = group_turns(final_entries)
+        committed_receipts = turn_receipts(*groups[-1]) if groups else ()
         return TurnOutcome(
             verdict="commit",
             emission=emission,
             viewport=vp,
             state=final_state,
+            receipts=committed_receipts,
         )
