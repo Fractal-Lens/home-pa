@@ -7591,3 +7591,162 @@ def test_p46b_page_shows_receipts_as_plain_text() -> None:
     inner_html_lines = [line for line in html.splitlines() if "innerHTML" in line]
     assert inner_html_lines
     assert all('= ""' in line for line in inner_html_lines)
+
+
+# ---------------------------------------------------------------------------
+# P47. Reply hygiene: control characters scrubbed; balanced <emission> tags
+#      keep quoted emission examples whole, including when cut off (Block 18b, F24)
+# ---------------------------------------------------------------------------
+def test_p47a_control_characters_scrubbed_before_commit() -> None:
+    from skein.ingress import scrub_reply_text
+
+    assert scrub_reply_text("a\rb") == "a\nb"
+
+    cartridge = load_cartridge(CARTRIDGE_PATH)
+    sid = "sess_p47a_hygiene_00001"
+    replies = [
+        "Hello\x00 there\x07!\r\nNext\tline\x1bdone\x7f",
+        "\x00\x01\x02",
+    ]
+
+    class _ControlCharSeat:
+        def __init__(self) -> None:
+            self.idx = 0
+            self.last_error: str | None = None
+
+        def narrate(self, viewport: Any) -> str:
+            text = replies[self.idx]
+            self.idx += 1
+            return text
+
+    ledger = SQLiteLedger(":memory:")
+    engine = SkeinEngine(cartridge, ledger, narrator_seat=_ControlCharSeat())
+    try:
+        out1 = engine.run_turn(sid, "Say hello", now_utc=FIXED_UTC)
+        expected = "Hello there!\nNext\tlinedone"
+        assert out1.verdict == "commit"
+        assert out1.emission == expected
+
+        entries1, _ = engine.replay_state(sid)
+        committed = [e for e in entries1 if e.event_type == "turn_committed"]
+        assert committed[-1].payload["emission"] == expected
+
+        before_count = len(ledger.read_all(sid))
+        out2 = engine.run_turn(sid, "Try again", now_utc=FIXED_UTC)
+        assert out2.verdict == "model_error"
+        assert len(ledger.read_all(sid)) == before_count
+    finally:
+        ledger.close()
+
+
+def test_p47b_quoted_emission_tags_never_cut_a_reply(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from adapters.openai_seat import extract_emission
+
+    monkeypatch.delenv("OPENAI_MODEL", raising=False)
+    monkeypatch.delenv("OPENAI_SERVICE_TIER", raising=False)
+    monkeypatch.delenv("OPENAI_CACHE_MARKERS", raising=False)
+    monkeypatch.delenv("OPENAI_CACHE_TTL", raising=False)
+    monkeypatch.delenv("MAX_OUTPUT_TOKENS", raising=False)
+    monkeypatch.delenv("MODEL_VERBOSITY", raising=False)
+    monkeypatch.delenv("MODEL_TIMEOUT_S", raising=False)
+
+    assert (
+        extract_emission(
+            "<emission>Wrap it like <emission>hi</emission> and the rest matters.</emission>"
+        )
+        == "Wrap it like <emission>hi</emission> and the rest matters."
+    )
+    assert (
+        extract_emission("<emission>First.</emission> between <emission>Second.</emission>")
+        == "First."
+    )
+    assert extract_emission("<emission>Done.</emission> trailing text") == "Done."
+    assert (
+        extract_emission("<emission>Use the <emission> tag to wrap.</emission>")
+        == "Use the <emission> tag to wrap."
+    )
+    assert (
+        extract_emission("<emission>Mismatched close tag.</em>")
+        == "Mismatched close tag."
+    )
+
+    cartridge = load_cartridge(CARTRIDGE_PATH)
+    continue_line = '(I stopped there — say "continue" for more.)'
+    capped_raw = "<emission>Wrap it like <emission>hi</emission> and the rest"
+
+    def _capped_response(raw_text: str) -> dict[str, Any]:
+        return {
+            "status": "incomplete",
+            "incomplete_details": {"reason": "max_output_tokens"},
+            "output": [
+                {
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [{"type": "output_text", "text": raw_text}],
+                }
+            ],
+            "usage": {
+                "input_tokens": 300,
+                "output_tokens": 900,
+                "input_tokens_details": {"cached_tokens": 0},
+            },
+        }
+
+    def _capped_quote_transport(
+        url: str, headers: dict[str, str], payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        return _capped_response(capped_raw)
+
+    ledger = SQLiteLedger(":memory:")
+    seat = OpenAINarratorSeat(
+        api_key="sk-test-fake",
+        allow_untagged_fallback=False,
+        max_retries=1,
+        transport=_capped_quote_transport,
+        sleep_fn=lambda _: None,
+    )
+    engine = SkeinEngine(cartridge, ledger, narrator_seat=seat)
+    try:
+        out = engine.run_turn(
+            "sess_p47b_capped_quote_01",
+            "Show me how emission tags work",
+            now_utc=FIXED_UTC,
+        )
+    finally:
+        ledger.close()
+
+    assert out.verdict == "commit"
+    assert (
+        out.emission
+        == f"Wrap it like <emission>hi</emission> and the rest\n\n{continue_line}"
+    )
+
+
+def test_p47c_lone_surrogates_and_noncharacters_dropped() -> None:
+    from skein.ingress import scrub_reply_text
+
+    assert scrub_reply_text("a\ud800b\ufffec\uffffd") == "abcd"
+
+    cartridge = load_cartridge(CARTRIDGE_PATH)
+    sid = "sess_p47c_surrogates_01"
+
+    class _SurrogateSeat:
+        last_error: str | None = None
+
+        def narrate(self, viewport: Any) -> str:
+            return "Hi\ud800 there\ufffe!"
+
+    ledger = SQLiteLedger(":memory:")
+    engine = SkeinEngine(cartridge, ledger, narrator_seat=_SurrogateSeat())
+    try:
+        out = engine.run_turn(sid, "Say hi", now_utc=FIXED_UTC)
+        assert out.verdict == "commit"
+        assert out.emission == "Hi there!"
+
+        entries, _ = engine.replay_state(sid)
+        committed = [e for e in entries if e.event_type == "turn_committed"]
+        assert committed[-1].payload["emission"] == "Hi there!"
+    finally:
+        ledger.close()

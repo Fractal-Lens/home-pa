@@ -1,4 +1,4 @@
-# Promise Index (P1–P46)
+# Promise Index (P1–P47)
 
 Every behavioral promise in SkeinLite is guarded by a real automated test in [`tests/test_promises.py`](tests/test_promises.py).
 
@@ -50,3 +50,4 @@ Every behavioral promise in SkeinLite is guarded by a real automated test in [`t
 | P44 | The default model is `gpt-6-luna`, and the web app and the terminal chat refuse to start with a model that isn't on the small-model list unless `MODEL_OVERRIDE` in `.env` names that exact model | `test_p44a_default_model_is_luna`, `test_p44b_startup_refuses_unlisted_model`, `test_p44c_override_allows_only_its_named_model` |
 | P45 | Receipts come from committed ledger events and travel beside the reply, never inside it; a claim with nothing committed gets a heads-up; a failed turn with a staged write says nothing was saved | `test_p45a_receipt_lines_come_from_tool_results`, `test_p45b_engine_turn_returns_committed_receipts`, `test_p45c_heads_up_only_when_a_claim_did_not_commit`, `test_p45d_failed_turn_says_nothing_was_saved`, `test_p45e_api_and_terminal_carry_receipts` |
 | P46 | The page shows each reply's receipts under it as plain text, on send and after reload; the heads-up fires only when the person asked for a change or the reply names a list or notes | `test_p46a_heads_up_needs_a_request_or_a_list_word`, `test_p46b_page_shows_receipts_as_plain_text` |
+| P47 | Control characters, lone surrogates and the noncharacters U+FFFE and U+FFFF are removed from model replies before they are saved (tabs and line breaks stay), and a reply that quotes a full emission tag example is kept whole, including when it was cut off | `test_p47a_control_characters_scrubbed_before_commit`, `test_p47b_quoted_emission_tags_never_cut_a_reply`, `test_p47c_lone_surrogates_and_noncharacters_dropped` |
