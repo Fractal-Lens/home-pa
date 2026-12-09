@@ -3,17 +3,22 @@
 Run with:
     py export_codebase.py
 
-Excludes secrets (.env, .env.*), databases (*.sqlite3, *.db), virtualenvs,
-caches, build outputs, binary files, and the snapshot file itself.
+Records a Git provenance header (commit, branch, working-tree cleanliness, and
+UTC export time) at the top of the snapshot. Excludes secrets (.env, .env.*),
+databases (*.sqlite3, *.db), virtualenvs, caches, build outputs, binary files,
+and the snapshot file itself.
 """
 
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
 import fnmatch
 from pathlib import Path
 import re
+import subprocess
 import sys
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parent
 DEFAULT_OUTPUT = REPO_ROOT / "CODEBASE_SNAPSHOT.md"
@@ -202,15 +207,90 @@ def build_tree(root: Path, files: list[Path]) -> str:
     return "\n".join(lines)
 
 
-def generate_snapshot(root: Path, output_path: Path) -> tuple[int, Path]:
+def _run_git(root: Path, *args: str) -> str | None:
+    """Run a read-only git command in `root`; return stdout on success, else None."""
+    try:
+        proc = subprocess.run(
+            ["git", *args],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    return proc.stdout
+
+
+def get_provenance(root: Path) -> dict[str, Any]:
+    """Read Git commit, branch, cleanliness, and current UTC timestamp for `root`.
+
+    Never raises: missing git or failed commands fall back to "unknown" per field.
+    """
+    raw_commit = _run_git(root, "rev-parse", "HEAD")
+    raw_short = _run_git(root, "rev-parse", "--short", "HEAD")
+    raw_branch = _run_git(root, "rev-parse", "--abbrev-ref", "HEAD")
+    raw_status = _run_git(root, "status", "--porcelain")
+
+    commit = raw_commit.strip() if raw_commit and raw_commit.strip() else "unknown"
+    commit_short = raw_short.strip() if raw_short and raw_short.strip() else "unknown"
+    branch = raw_branch.strip() if raw_branch and raw_branch.strip() else "unknown"
+
+    clean: bool | str
+    dirty_count: int | str
+    if raw_status is None:
+        clean = "unknown"
+        dirty_count = "unknown"
+    else:
+        dirty_lines = [line for line in raw_status.splitlines() if line.strip()]
+        dirty_count = len(dirty_lines)
+        clean = dirty_count == 0
+
+    exported_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    return {
+        "commit": commit,
+        "commit_short": commit_short,
+        "branch": branch,
+        "clean": clean,
+        "dirty_count": dirty_count,
+        "exported_at": exported_at,
+    }
+
+
+def generate_snapshot(
+    root: Path,
+    output_path: Path,
+    *,
+    provenance: dict[str, Any] | None = None,
+) -> tuple[int, Path]:
     """Generate the Markdown codebase snapshot and verify no live secrets leaked."""
     files = collect_files(root, output_path)
     tree_text = build_tree(root, files)
+    prov = get_provenance(root) if provenance is None else provenance
+
+    if prov["clean"] is True:
+        working_tree_line = "- Working tree: clean"
+    elif prov["clean"] is False:
+        working_tree_line = (
+            f"- Working tree: DIRTY, {prov['dirty_count']} uncommitted or untracked paths"
+        )
+    else:
+        working_tree_line = "- Working tree: unknown"
 
     sections: list[str] = [
         f"# Codebase Snapshot — `{root.name}`",
         "",
         f"Included files: **{len(files)}**",
+        "",
+        "## Provenance",
+        "",
+        f"- Commit: `{prov['commit_short']}` (`{prov['commit']}`)",
+        f"- Branch: `{prov['branch']}`",
+        working_tree_line,
+        f"- Exported: {prov['exported_at']}",
         "",
         "## Directory Tree",
         "",
@@ -266,8 +346,29 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
-    count, out_path = generate_snapshot(REPO_ROOT, args.output)
+    prov = get_provenance(REPO_ROOT)
+    count, out_path = generate_snapshot(REPO_ROOT, args.output, provenance=prov)
     print(f"Exported {count} files to {out_path}")
+
+    if prov["clean"] is True:
+        tree_summary = "clean"
+    elif prov["clean"] is False:
+        tree_summary = f"DIRTY ({prov['dirty_count']} uncommitted or untracked paths)"
+    else:
+        tree_summary = "unknown"
+    print(f"Provenance: {prov['branch']} @ {prov['commit_short']}, {tree_summary}")
+
+    warnings: list[str] = []
+    if prov["branch"] != "main":
+        warnings.append(f"branch is {prov['branch']!r} (not 'main')")
+    if prov["clean"] is False:
+        warnings.append(
+            f"working tree is DIRTY ({prov['dirty_count']} uncommitted or untracked paths)"
+        )
+    elif prov["clean"] is not True:
+        warnings.append("working tree status is unknown")
+    if warnings:
+        print(f"WARNING: {'; '.join(warnings)}.")
     return 0
 
 
