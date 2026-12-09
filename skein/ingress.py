@@ -20,6 +20,18 @@ class IngressError(SkeinInputError):
     """Raised when raw user input is rejected at the ingress boundary."""
 
 
+def _is_forbidden_control_char(ch: str) -> bool:
+    """Return True for C0 control chars (except TAB and LF) and DEL (U+007F)."""
+    code = ord(ch)
+    return (code < 0x20 and ch not in ("\t", "\n")) or code == 0x7F
+
+
+def scrub_reply_text(text: str) -> str:
+    """Normalize CRLF/CR to LF and remove C0 control chars (keeping TAB/LF) and DEL."""
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    return "".join(ch for ch in normalized if not _is_forbidden_control_char(ch))
+
+
 def normalize(raw: str, *, max_bytes: int = MAX_INPUT_BYTES) -> str:
     """Validate and normalize raw user text.
 
@@ -44,7 +56,7 @@ def normalize(raw: str, *, max_bytes: int = MAX_INPUT_BYTES) -> str:
             raise IngressError(f"input contains illegal Unicode surrogate 0x{code:04x}")
         if code in (0xFFFE, 0xFFFF):
             raise IngressError(f"input contains illegal XML noncharacter 0x{code:04x}")
-        if (code < 0x20 and ch not in ("\t", "\n")) or code == 0x7F:
+        if _is_forbidden_control_char(ch):
             raise IngressError(f"input contains illegal control character 0x{code:02x}")
 
     lines = [_HORIZ_WS.sub(" ", line).strip(" ") for line in text.split("\n")]

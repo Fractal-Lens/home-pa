@@ -24,7 +24,7 @@ import xml.etree.ElementTree as ET
 from skein.canon import canonicalize, make_element, region_hash
 from skein.cartridge import Cartridge
 from skein.clocks import parse_timezone, resolve_band
-from skein.ingress import IngressError, normalize
+from skein.ingress import IngressError, normalize, scrub_reply_text
 import skein.kernel as _kernel
 from skein.layers import LAYER_P2, LAYER_P3
 from skein.ledger import (
@@ -874,7 +874,9 @@ class SkeinEngine:
                 raw_reply = self.narrator_seat.narrate_with_tools(vp, recording_tools)  # type: ignore[attr-defined]
             else:
                 raw_reply = self.narrator_seat.narrate(vp)
-            cleaned_reply = raw_reply.strip() if isinstance(raw_reply, str) else ""
+            cleaned_reply = (
+                scrub_reply_text(raw_reply).strip() if isinstance(raw_reply, str) else ""
+            )
             seat_error = getattr(self.narrator_seat, "last_error", None)
             if not cleaned_reply:
                 _, current_state = self.replay_state(session_id)

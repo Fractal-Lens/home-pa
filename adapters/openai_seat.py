@@ -58,6 +58,7 @@ VALID_CACHE_TTLS = ("30m", "12h")
 _AUTO_CACHE_MARKER_PREFIXES = ("gpt-6", "gpt-5.6")
 
 _EMISSION_RE = re.compile(r"<emission>(.*?)</emission>", re.DOTALL | re.IGNORECASE)
+_EMISSION_TAG_TOKEN_RE = re.compile(r"<(/?)emission>", re.IGNORECASE)
 _EM_WRAPPER_RE = re.compile(
     r"^\s*<(?:emission|em)>(.*?)</(?:emission|em)>\s*$",
     re.DOTALL | re.IGNORECASE,
@@ -120,12 +121,38 @@ class UsageStats:
     service_tier: str = DEFAULT_SERVICE_TIER
 
 
-def extract_emission(raw_text: str) -> str | None:
+def _extract_balanced_emission(raw_text: str) -> str | None:
+    """Return text inside the first balanced <emission>...</emission> pair, or None."""
+    content_start: int | None = None
+    depth = 0
+    for match in _EMISSION_TAG_TOKEN_RE.finditer(raw_text):
+        is_closing = bool(match.group(1))
+        if content_start is None:
+            if not is_closing:
+                content_start = match.end()
+                depth = 1
+            continue
+        if is_closing:
+            depth -= 1
+            if depth == 0:
+                return raw_text[content_start : match.start()]
+        else:
+            depth += 1
+    return None
+
+
+def extract_emission(raw_text: str, *, allow_unbalanced: bool = True) -> str | None:
     """Extract the inner prose from <emission>...</emission> (or whole-reply <em>...</em> shorthand)."""
-    match = _EMISSION_RE.search(raw_text) or _EM_WRAPPER_RE.match(raw_text)
-    if not match:
-        return None
-    inner = match.group(1).strip()
+    inner = _extract_balanced_emission(raw_text)
+    if inner is None:
+        match = (
+            (_EMISSION_RE.search(raw_text) if allow_unbalanced else None)
+            or _EM_WRAPPER_RE.match(raw_text)
+        )
+        if not match:
+            return None
+        inner = match.group(1)
+    inner = inner.strip()
     nested = _EM_WRAPPER_RE.match(inner)
     if nested:
         inner = nested.group(1).strip()
@@ -627,7 +654,11 @@ class OpenAINarratorSeat:
                 # the length-limit error if nothing remains.
                 if _is_max_output_tokens_incomplete(response_json):
                     raw_text = _extract_output_text(response_json)
-                    extracted = extract_emission(raw_text) if raw_text else None
+                    extracted = (
+                        extract_emission(raw_text, allow_unbalanced=False)
+                        if raw_text
+                        else None
+                    )
                     visible = (
                         extracted
                         if extracted is not None
