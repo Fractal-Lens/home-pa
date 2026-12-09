@@ -65,8 +65,10 @@ from skein import (
     ToolRegistry,
     build_default_registry,
     build_default_tool_registry,
+    group_turns,
     load_cartridge,
     parse_command,
+    turn_receipts,
 )
 
 DEFAULT_CARTRIDGE = REPO_ROOT / "cartridges" / "pa_v1" / "blueprint.xml"
@@ -125,6 +127,29 @@ def _read_history(db_path: Path, cartridge_path: Path, session_id: str) -> list[
             if assistant_text:
                 messages.append({"role": "assistant", "text": assistant_text})
         return messages
+    finally:
+        ledger.close()
+
+
+def _read_history_with_receipts(
+    db_path: Path, cartridge_path: Path, session_id: str
+) -> tuple[list[dict[str, str]], list[list[str]]]:
+    ledger = SQLiteLedger(db_path)
+    try:
+        engine = SkeinEngine(load_cartridge(cartridge_path), ledger)
+        entries, _ = engine.replay_state(session_id)
+        messages: list[dict[str, str]] = []
+        receipts: list[list[str]] = []
+        for tc_entries, turn_entry in group_turns(entries):
+            user_text = str(turn_entry.payload.get("player_input", "")).strip()
+            assistant_text = str(turn_entry.payload.get("emission", "")).strip()
+            if user_text:
+                messages.append({"role": "user", "text": user_text})
+                receipts.append([])
+            if assistant_text:
+                messages.append({"role": "assistant", "text": assistant_text})
+                receipts.append(list(turn_receipts(tc_entries, turn_entry)))
+        return messages, receipts
     finally:
         ledger.close()
 
@@ -516,7 +541,9 @@ def create_server(
                     limit = min(req_limit, MAX_HISTORY_LIMIT)
                 try:
                     _ensure_session_ready(active_session)
-                    all_messages = _read_history(db_path, cartridge_path, active_session)
+                    all_messages, all_receipts = _read_history_with_receipts(
+                        db_path, cartridge_path, active_session
+                    )
                 except SkeinIntegrityError as exc:
                     print(f"[integrity error] {exc}", file=sys.stderr)
                     self._send_json(HTTPStatus.CONFLICT, {"error": _FRIENDLY_INTEGRITY_ERROR})
@@ -524,7 +551,11 @@ def create_server(
                 total = len(all_messages)
                 self._send_json(
                     HTTPStatus.OK,
-                    {"messages": all_messages[-limit:], "total": total},
+                    {
+                        "messages": all_messages[-limit:],
+                        "receipts": all_receipts[-limit:],
+                        "total": total,
+                    },
                 )
                 return
 
@@ -684,12 +715,17 @@ def create_server(
                 return
 
             if outcome.verdict == "model_error":
-                self._send_json(HTTPStatus.BAD_GATEWAY, {"error": outcome.emission})
+                error_body: dict[str, Any] = {"error": outcome.emission}
+                if outcome.receipts:
+                    error_body["receipts"] = list(outcome.receipts)
+                self._send_json(HTTPStatus.BAD_GATEWAY, error_body)
                 return
 
             response_body: dict[str, Any] = {"reply": outcome.emission}
             if api_error:
                 response_body["error"] = api_error
+            if outcome.receipts:
+                response_body["receipts"] = list(outcome.receipts)
             self._send_json(HTTPStatus.OK, response_body)
 
     server = ThreadingHTTPServer((host, port), ChatHandler)

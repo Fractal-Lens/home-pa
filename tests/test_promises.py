@@ -7062,3 +7062,443 @@ def test_p44c_override_allows_only_its_named_model() -> None:
 
     with pytest.raises(ValueError):
         check("gpt-4.1", {"MODEL_OVERRIDE": "gpt-6.1-terra"})
+
+
+# ---------------------------------------------------------------------------
+# P45. Harness-owned receipts on the server (Block 17a)
+# ---------------------------------------------------------------------------
+def test_p45a_receipt_lines_come_from_tool_results() -> None:
+    from skein.ledger import LedgerEntry
+    from skein.receipts import group_turns, turn_receipts
+
+    sid = "sess_p45a_unit_01234567"
+
+    def _entry(seq: int, event_type: str, payload: dict[str, Any]) -> LedgerEntry:
+        return LedgerEntry(
+            session_id=sid,
+            seq=seq,
+            chronos_ts="2026-12-08T18:00:00Z",
+            event_type=event_type,
+            payload=payload,
+            prev_hash="sha256:prev",
+            entry_hash=f"sha256:entry_{seq}",
+            layer_fingerprints={},
+        )
+
+    entries = [
+        _entry(1, "harness_release", {"version": "2.1.0"}),
+        _entry(2, "cartridge_release", {"version": "1.9.0"}),
+        _entry(3, "scene_change", {"band": "evening"}),
+        _entry(
+            4,
+            "tool_call",
+            {
+                "name": "save_note",
+                "inputs": {"list_name": "Groceries", "item": "Milk"},
+                "result": {
+                    "saved": True,
+                    "already_exists": False,
+                    "list_name": "groceries",
+                    "item": "milk",
+                    "items": ["milk"],
+                    "count": 1,
+                },
+            },
+        ),
+        _entry(
+            5,
+            "tool_call",
+            {
+                "name": "save_note",
+                "inputs": {"list_name": "groceries", "item": "milk"},
+                "result": {
+                    "saved": False,
+                    "already_exists": True,
+                    "list_name": "groceries",
+                    "item": "milk",
+                    "items": ["milk"],
+                    "count": 1,
+                },
+            },
+        ),
+        _entry(
+            6,
+            "tool_call",
+            {
+                "name": "get_notes",
+                "inputs": {},
+                "result": {"lists": {"groceries": ["milk"]}, "list_count": 1, "total_items": 1},
+            },
+        ),
+        _entry(
+            7,
+            "tool_call",
+            {
+                "name": "unknown_tool",
+                "inputs": {"x": 1},
+                "result": {"saved": True, "list_name": "groceries", "item": "ghost"},
+            },
+        ),
+        _entry(
+            8,
+            "tool_call",
+            {
+                "name": "remove_note",
+                "inputs": {"list_name": "groceries", "item": "milk"},
+                "result": {
+                    "removed": True,
+                    "list_name": "groceries",
+                    "item": "milk",
+                    "remaining_items": [],
+                    "count": 0,
+                },
+            },
+        ),
+        _entry(
+            9,
+            "tool_call",
+            {
+                "name": "remove_note",
+                "inputs": {"list_name": "groceries", "item": "bread"},
+                "result": {
+                    "removed": False,
+                    "list_name": "groceries",
+                    "item": "bread",
+                    "remaining_items": [],
+                    "count": 0,
+                },
+            },
+        ),
+        _entry(
+            10,
+            "tool_call",
+            {
+                "name": "save_note",
+                "inputs": {"list_name": "groceries", "item": ""},
+                "result": {"error": "'item' must be a non-empty string."},
+            },
+        ),
+        _entry(
+            11,
+            "tool_call",
+            {
+                "name": "remove_note",
+                "inputs": {"list_name": "", "item": ""},
+                "result": {"error": "'list_name' and 'item' must both be non-empty strings."},
+            },
+        ),
+        _entry(
+            12,
+            "tool_call",
+            {
+                "name": "save_note",
+                "inputs": "[removed]",
+                "result": "[removed]",
+            },
+        ),
+        _entry(
+            13,
+            "turn_committed",
+            {"player_input": "Update my groceries list", "emission": "All updated."},
+        ),
+        _entry(14, "raw_removed", {"target_seq": 13}),
+        _entry(
+            15,
+            "tool_call",
+            {
+                "name": "save_note",
+                "inputs": {"list_name": "private", "item": "secret"},
+                "result": {
+                    "saved": True,
+                    "already_exists": False,
+                    "list_name": "private",
+                    "item": "secret",
+                },
+            },
+        ),
+        _entry(
+            16,
+            "turn_committed",
+            {"player_input": "Save secret", "emission": "[removed]"},
+        ),
+    ]
+
+    groups = group_turns(entries)
+    assert len(groups) == 2
+
+    tc_1, turn_1 = groups[0]
+    assert len(tc_1) == 9
+    assert turn_1.seq == 13
+    assert turn_receipts(tc_1, turn_1) == (
+        "Saved to groceries: milk",
+        "Already on groceries: milk",
+        "Removed from groceries: milk",
+        "Not on groceries: bread",
+        "Not saved: 'item' must be a non-empty string.",
+        "Not removed: 'list_name' and 'item' must both be non-empty strings.",
+    )
+
+    tc_2, turn_2 = groups[1]
+    assert turn_2.seq == 16
+    assert turn_receipts(tc_2, turn_2) == ()
+
+
+def test_p45b_engine_turn_returns_committed_receipts(tmp_path: Path) -> None:
+    db_path = tmp_path / "p45b_engine_receipts.sqlite3"
+    sid = "sess_p45b_receipts_0001"
+    cartridge = load_cartridge(CARTRIDGE_PATH)
+    tools = build_default_tool_registry(db_path=db_path, now_fn=lambda: FIXED_UTC)
+
+    class _SavingSeat:
+        def __init__(self) -> None:
+            self.calls = 0
+            self.last_error: str | None = None
+
+        def narrate(self, viewport: Any) -> str:
+            raise AssertionError("Expected narrate_with_tools to be called")
+
+        def narrate_with_tools(self, viewport: Any, tool_registry: Any) -> str:
+            self.calls += 1
+            tool_registry.execute("save_note", {"list_name": "groceries", "item": "milk"})
+            return "Added milk to groceries."
+
+    seat = _SavingSeat()
+    ledger = SQLiteLedger(db_path)
+    engine = SkeinEngine(cartridge, ledger, narrator_seat=seat, tool_registry=tools)
+    try:
+        out1 = engine.run_turn(
+            sid,
+            "Add milk to groceries",
+            now_utc=FIXED_UTC,
+            message_id="msg-p45b-save-1",
+        )
+        assert out1.verdict == "commit"
+        assert out1.emission == "Added milk to groceries."
+        assert seat.calls == 1
+        assert out1.receipts == ("Saved to groceries: milk",)
+
+        # Resending the same message_id returns the stored turn's receipts with no model call.
+        out2 = engine.run_turn(
+            sid,
+            "Add milk to groceries",
+            now_utc=FIXED_UTC,
+            message_id="msg-p45b-save-1",
+        )
+        assert out2.verdict == "commit"
+        assert out2.emission == "Added milk to groceries."
+        assert seat.calls == 1
+        assert out2.receipts == ("Saved to groceries: milk",)
+    finally:
+        ledger.close()
+
+
+def test_p45c_heads_up_only_when_a_claim_did_not_commit(tmp_path: Path) -> None:
+    from skein.receipts import HEADS_UP
+
+    assert (
+        HEADS_UP
+        == "Heads up: nothing was actually saved. Ask me again if you want the change made."
+    )
+
+    db_path = tmp_path / "p45c_heads_up.sqlite3"
+    sid = "sess_p45c_heads_up_0001"
+    cartridge = load_cartridge(CARTRIDGE_PATH)
+    tools = build_default_tool_registry(db_path=db_path, now_fn=lambda: FIXED_UTC)
+
+    class _ScriptedSeat:
+        def __init__(self) -> None:
+            self.turn = 0
+            self.last_error: str | None = None
+
+        def narrate(self, viewport: Any) -> str:
+            raise AssertionError("Expected narrate_with_tools to be called")
+
+        def narrate_with_tools(self, viewport: Any, tool_registry: Any) -> str:
+            self.turn += 1
+            if self.turn == 1:
+                return "I've added milk to your groceries list."
+            if self.turn == 2:
+                return "Saved first reply."
+            tool_registry.execute("save_note", {"list_name": "groceries", "item": "milk"})
+            return "I've added milk to your groceries list."
+
+    ledger = SQLiteLedger(db_path)
+    engine = SkeinEngine(cartridge, ledger, narrator_seat=_ScriptedSeat(), tool_registry=tools)
+    try:
+        out_claim = engine.run_turn(sid, "Add milk to groceries", now_utc=FIXED_UTC)
+        assert out_claim.verdict == "commit"
+        assert out_claim.receipts == (HEADS_UP,)
+
+        out_plain = engine.run_turn(sid, "Hello there", now_utc=FIXED_UTC)
+        assert out_plain.verdict == "commit"
+        assert out_plain.receipts == ()
+
+        out_real = engine.run_turn(sid, "Actually add milk to groceries", now_utc=FIXED_UTC)
+        assert out_real.verdict == "commit"
+        assert out_real.receipts == ("Saved to groceries: milk",)
+        assert HEADS_UP not in out_real.receipts
+    finally:
+        ledger.close()
+
+
+def test_p45d_failed_turn_says_nothing_was_saved(tmp_path: Path) -> None:
+    db_path = tmp_path / "p45d_failed_turn.sqlite3"
+    sid = "sess_p45d_failed_000001"
+    cartridge = load_cartridge(CARTRIDGE_PATH)
+    tools = build_default_tool_registry(db_path=db_path, now_fn=lambda: FIXED_UTC)
+
+    class _FailingSeat:
+        def __init__(self) -> None:
+            self.mode = "save_then_empty"
+            self.last_error: str | None = "Simulated empty reply"
+
+        def narrate(self, viewport: Any) -> str:
+            raise AssertionError("Expected narrate_with_tools to be called")
+
+        def narrate_with_tools(self, viewport: Any, tool_registry: Any) -> str:
+            if self.mode == "save_then_empty":
+                tool_registry.execute("save_note", {"list_name": "groceries", "item": "milk"})
+            return ""
+
+    seat = _FailingSeat()
+    ledger = SQLiteLedger(db_path)
+    engine = SkeinEngine(cartridge, ledger, narrator_seat=seat, tool_registry=tools)
+    try:
+        before_count = len(ledger.read_all(sid))
+
+        out_staged = engine.run_turn(sid, "Add milk to groceries", now_utc=FIXED_UTC)
+        assert out_staged.verdict == "model_error"
+        assert out_staged.receipts == ("Nothing was saved.",)
+        assert len(ledger.read_all(sid)) == before_count
+
+        seat.mode = "plain_empty"
+        out_plain = engine.run_turn(sid, "Hello?", now_utc=FIXED_UTC)
+        assert out_plain.verdict == "model_error"
+        assert out_plain.receipts == ()
+        assert len(ledger.read_all(sid)) == before_count
+    finally:
+        ledger.close()
+
+
+def test_p45e_api_and_terminal_carry_receipts(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import chat as chat_mod
+    import forget as forget_cli
+
+    monkeypatch.delenv("ALLOWED_EMAILS", raising=False)
+    monkeypatch.delenv("ALLOWED_HOSTS", raising=False)
+    monkeypatch.delenv("AUTH_PROVIDER", raising=False)
+
+    db_path = tmp_path / "p45e_http_receipts.sqlite3"
+    sid = "sess_p45e_http_01234567"
+    tools = build_default_tool_registry(db_path=db_path, now_fn=lambda: FIXED_UTC)
+
+    class _HttpReceiptSeat:
+        def __init__(self) -> None:
+            self.turn = 0
+            self.last_error: str | None = None
+
+        def narrate(self, viewport: Any) -> str:
+            raise AssertionError("Expected narrate_with_tools to be called")
+
+        def narrate_with_tools(self, viewport: Any, tool_registry: Any) -> str:
+            self.turn += 1
+            if self.turn == 1:
+                tool_registry.execute("save_note", {"list_name": "groceries", "item": "milk"})
+                return "Added milk to groceries."
+            if self.turn == 2:
+                return "Doing well, thanks."
+            if self.turn == 3:
+                tool_registry.execute("save_note", {"list_name": "groceries", "item": "eggs"})
+                self.last_error = "Simulated upstream failure"
+                return ""
+            self.last_error = "Simulated upstream failure"
+            return ""
+
+    srv = web_app.create_server(
+        host="127.0.0.1",
+        port=0,
+        db_path=db_path,
+        session_id=sid,
+        cartridge_path=CARTRIDGE_PATH,
+        narrator_seat=_HttpReceiptSeat(),
+        tool_registry=tools,
+    )
+    thread = threading.Thread(target=srv.serve_forever, daemon=True)
+    thread.start()
+
+    def _post_chat(message: str) -> tuple[int, dict[str, Any]]:
+        conn = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=5)
+        try:
+            conn.request(
+                "POST",
+                "/api/chat",
+                body=json.dumps({"message": message}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+            )
+            resp = conn.getresponse()
+            return resp.status, json.loads(resp.read().decode("utf-8"))
+        finally:
+            conn.close()
+
+    def _get_history() -> tuple[int, dict[str, Any]]:
+        conn = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=5)
+        try:
+            conn.request("GET", "/api/history")
+            resp = conn.getresponse()
+            return resp.status, json.loads(resp.read().decode("utf-8"))
+        finally:
+            conn.close()
+
+    try:
+        st1, body1 = _post_chat("Add milk to groceries")
+        assert st1 == 200
+        assert body1["reply"] == "Added milk to groceries."
+        assert body1.get("receipts") == ["Saved to groceries: milk"]
+
+        st2, body2 = _post_chat("How are you?")
+        assert st2 == 200
+        assert body2["reply"] == "Doing well, thanks."
+        assert "receipts" not in body2
+
+        st3, body3 = _post_chat("Add eggs to groceries")
+        assert st3 == 502
+        assert body3.get("receipts") == ["Nothing was saved."]
+
+        st4, body4 = _post_chat("Will this fail too?")
+        assert st4 == 502
+        assert "receipts" not in body4
+
+        st_h1, hist1 = _get_history()
+        assert st_h1 == 200
+        messages1 = hist1["messages"]
+        assert "receipts" in hist1
+        receipts1 = hist1["receipts"]
+        assert len(messages1) == 4
+        assert len(receipts1) == len(messages1)
+        assert all(set(m.keys()) == {"role", "text"} for m in messages1)
+        assert messages1[0]["role"] == "user" and receipts1[0] == []
+        assert messages1[1]["role"] == "assistant" and receipts1[1] == [
+            "Saved to groceries: milk"
+        ]
+        assert messages1[2]["role"] == "user" and receipts1[2] == []
+        assert messages1[3]["role"] == "assistant" and receipts1[3] == []
+
+        rc_forget = forget_cli.main(
+            ["--db", str(db_path), "--session", sid, "--turn", "1", "--yes"]
+        )
+        assert rc_forget == 0
+
+        st_h2, hist2 = _get_history()
+        assert st_h2 == 200
+        assert len(hist2["receipts"]) == len(hist2["messages"])
+        assert hist2["receipts"][1] == []
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        thread.join(timeout=2)
+
+    assert chat_mod.format_receipt_lines(("A", "B")) == "  - A\n  - B"
+    assert chat_mod.format_receipt_lines(()) == ""

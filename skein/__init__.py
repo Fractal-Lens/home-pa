@@ -93,6 +93,13 @@ from skein.raw_pile import (
     hydrate_entry,
     remove_raw,
 )
+from skein.receipts import (
+    CLAIM_PATTERN,
+    HEADS_UP,
+    NOTHING_SAVED,
+    group_turns,
+    turn_receipts,
+)
 from skein.tools import (
     ToolRegistry,
     ToolSpec,
@@ -119,6 +126,7 @@ from skein.viewport import (
 )
 
 __all__ = [
+    "CLAIM_PATTERN",
     "CanonError",
     "Cartridge",
     "CartridgeValidationError",
@@ -132,6 +140,7 @@ __all__ = [
     "GENESIS_HASH",
     "GatedRegion",
     "HASH_METHOD",
+    "HEADS_UP",
     "IngressError",
     "KERNEL_VERSION",
     "LAYER_ORDER",
@@ -148,6 +157,7 @@ __all__ = [
     "LedgerVersionMismatchError",
     "MAX_INPUT_BYTES",
     "MOVING_LAYER",
+    "NOTHING_SAVED",
     "NarratorSeat",
     "PACKAGE_VERSION",
     "RAW_HASH_METHOD",
@@ -187,6 +197,7 @@ __all__ = [
     "get_month_calendar",
     "get_news",
     "get_weather",
+    "group_turns",
     "hydrate_entries",
     "hydrate_entry",
     "load_cartridge",
@@ -209,6 +220,7 @@ __all__ = [
     "replay_ledger",
     "resolve_band",
     "tools_handler",
+    "turn_receipts",
     "validate_band_coverage",
     "verify_chain",
     "verify_frozen_layers",
