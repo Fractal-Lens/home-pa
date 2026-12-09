@@ -26,6 +26,26 @@ CLAIM_PATTERN = re.compile(
     r"\b(?:to|on|onto|from|off|in|into|under)\b",
     re.IGNORECASE,
 )
+REQUEST_PATTERN = re.compile(
+    r"\b(?:add|save|store|put|remove|delete|take|cross|note|jot|write)\b"
+    r"[^.!?\r\n]{0,60}"
+    r"\b(?:to|on|onto|from|off|in|into|under|down)\b",
+    re.IGNORECASE,
+)
+LIST_WORD_PATTERN = re.compile(r"\b(?:list|lists|notes)\b", re.IGNORECASE)
+
+_SENTENCE_BOUNDARY_CHARS = frozenset(".!?\r\n")
+
+
+def _sentence_for_span(text: str, start: int, end: int) -> str:
+    left = start
+    while left > 0 and text[left - 1] not in _SENTENCE_BOUNDARY_CHARS:
+        left -= 1
+    right = end
+    length = len(text)
+    while right < length and text[right] not in _SENTENCE_BOUNDARY_CHARS:
+        right += 1
+    return text[left:right]
 
 
 def _save_note_receipt(result: dict[str, Any]) -> str | None:
@@ -101,7 +121,18 @@ def turn_receipts(
         if line:
             lines.append(line)
 
-    if not committed_write and CLAIM_PATTERN.search(emission):
-        lines.append(HEADS_UP)
+    if not committed_write:
+        claim_matches = list(CLAIM_PATTERN.finditer(emission))
+        if claim_matches and (
+            REQUEST_PATTERN.search(player_input) is not None
+            or any(
+                LIST_WORD_PATTERN.search(
+                    _sentence_for_span(emission, m.start(), m.end())
+                )
+                is not None
+                for m in claim_matches
+            )
+        ):
+            lines.append(HEADS_UP)
 
     return tuple(lines)

@@ -167,6 +167,31 @@
       font-size: 13px;
     }
 
+    .receipts {
+      align-self: flex-start;
+      max-width: 82%;
+      margin-top: -6px;
+      padding: 2px 6px 0;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 12.5px;
+      line-height: 1.4;
+      color: var(--muted);
+    }
+
+    .receipt {
+      white-space: pre-wrap;
+      word-wrap: break-word;
+    }
+
+    .receipt.warn {
+      background: var(--error-bg);
+      color: var(--error-text);
+      padding: 4px 8px;
+      border-radius: 8px;
+    }
+
     form {
       display: flex;
       align-items: flex-end;
@@ -365,6 +390,25 @@
       return div;
     }
 
+    function appendReceipts(lines) {
+      if (!Array.isArray(lines)) return null;
+      const valid = lines.filter((item) => typeof item === "string");
+      if (valid.length === 0) return null;
+      clearEmptyHint();
+      const wrap = document.createElement("div");
+      wrap.className = "receipts";
+      for (const line of valid) {
+        const itemEl = document.createElement("div");
+        const isWarn = line.startsWith("Heads up:") || line === "Nothing was saved.";
+        itemEl.className = isWarn ? "receipt warn" : "receipt";
+        itemEl.textContent = line;
+        wrap.appendChild(itemEl);
+      }
+      messagesEl.appendChild(wrap);
+      scrollToBottom();
+      return wrap;
+    }
+
     function autoResize() {
       inputEl.style.height = "auto";
       inputEl.style.height = Math.min(inputEl.scrollHeight, 140) + "px";
@@ -390,6 +434,10 @@
 
         showChatUI();
         const msgs = Array.isArray(data.messages) ? data.messages : [];
+        const receipts =
+          Array.isArray(data.receipts) && data.receipts.length === msgs.length
+            ? data.receipts
+            : null;
         const total = typeof data.total === "number" ? data.total : msgs.length;
         if (msgs.length === 0) {
           const hint = document.createElement("div");
@@ -403,8 +451,13 @@
             olderNote.textContent = "Older messages are saved but not shown.";
             messagesEl.appendChild(olderNote);
           }
-          for (const m of msgs) {
-            appendBubble(m.role === "user" ? "user" : "assistant", m.text);
+          for (let i = 0; i < msgs.length; i += 1) {
+            const m = msgs[i];
+            const role = m.role === "user" ? "user" : "assistant";
+            appendBubble(role, m.text);
+            if (role === "assistant" && receipts) {
+              appendReceipts(receipts[i]);
+            }
           }
         }
         if (pending) {
@@ -456,6 +509,7 @@
         if (RETRYABLE_STATUSES.has(res.status)) {
           pending = { text: payloadText, message_id: messageId };
           appendBubble("assistant", getRetryOffer());
+          appendReceipts(data.receipts);
           return;
         }
         if (!res.ok) {
@@ -466,6 +520,7 @@
 
         pending = null;
         appendBubble("assistant", data.reply || "");
+        appendReceipts(data.receipts);
         if (data.error) {
           appendBubble("error", data.error);
         }

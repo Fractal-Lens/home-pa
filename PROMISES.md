@@ -1,4 +1,4 @@
-# Promise Index (P1–P45)
+# Promise Index (P1–P46)
 
 Every behavioral promise in SkeinLite is guarded by a real automated test in [`tests/test_promises.py`](tests/test_promises.py).
 
@@ -49,3 +49,4 @@ Every behavioral promise in SkeinLite is guarded by a real automated test in [`t
 | P43 | Forgetting a turn leaves its text in neither the database file nor its `-wal` file; forget refuses a turn whose forgetting would bring a removed note back and says which turn to forget first; and the dry run lists other turns that still mention the forgotten item. An item that came from an import blocks its removal turn with a message saying so, and a busy database defers the disk cleanup and says so. | `test_p43a_forget_leaves_no_text_on_disk`, `test_p43b_forget_refuses_to_bring_removed_item_back`, `test_p43c_dry_run_lists_other_turns_mentioning_the_item`, `test_p43d_import_item_removal_blocked_with_honest_message`, `test_p43e_disk_cleanup_deferred_when_reader_holds_snapshot` |
 | P44 | The default model is `gpt-6-luna`, and the web app and the terminal chat refuse to start with a model that isn't on the small-model list unless `MODEL_OVERRIDE` in `.env` names that exact model | `test_p44a_default_model_is_luna`, `test_p44b_startup_refuses_unlisted_model`, `test_p44c_override_allows_only_its_named_model` |
 | P45 | Receipts come from committed ledger events and travel beside the reply, never inside it; a claim with nothing committed gets a heads-up; a failed turn with a staged write says nothing was saved | `test_p45a_receipt_lines_come_from_tool_results`, `test_p45b_engine_turn_returns_committed_receipts`, `test_p45c_heads_up_only_when_a_claim_did_not_commit`, `test_p45d_failed_turn_says_nothing_was_saved`, `test_p45e_api_and_terminal_carry_receipts` |
+| P46 | The page shows each reply's receipts under it as plain text, on send and after reload; the heads-up fires only when the person asked for a change or the reply names a list or notes | `test_p46a_heads_up_needs_a_request_or_a_list_word`, `test_p46b_page_shows_receipts_as_plain_text` |
