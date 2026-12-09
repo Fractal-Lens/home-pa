@@ -7502,3 +7502,92 @@ def test_p45e_api_and_terminal_carry_receipts(
 
     assert chat_mod.format_receipt_lines(("A", "B")) == "  - A\n  - B"
     assert chat_mod.format_receipt_lines(()) == ""
+
+
+# ---------------------------------------------------------------------------
+# P46. Receipts on the page as plain text, and F32 heads-up gate (Block 17b)
+# ---------------------------------------------------------------------------
+def test_p46a_heads_up_needs_a_request_or_a_list_word() -> None:
+    from skein.ledger import LedgerEntry
+    from skein.receipts import HEADS_UP, turn_receipts
+
+    def _turn(seq: int, player_input: str, emission: str) -> LedgerEntry:
+        return LedgerEntry(
+            session_id="sess_p46a_f32_01234567",
+            seq=seq,
+            chronos_ts="2026-12-08T22:00:00Z",
+            event_type="turn_committed",
+            payload={"player_input": player_input, "emission": emission},
+            prev_hash="sha256:prev",
+            entry_hash=f"sha256:entry_{seq}",
+            layer_fingerprints={},
+        )
+
+    no_heads_up_pairs = [
+        ("What should I wear today?", "Put on a coat, it's cold out."),
+        ("I'm on call Friday.", "I noted that you're on call Friday."),
+    ]
+    for idx, (user_msg, reply) in enumerate(no_heads_up_pairs, start=1):
+        assert turn_receipts((), _turn(idx, user_msg, reply)) == (), (
+            f"Unexpected heads-up for ({user_msg!r}, {reply!r})"
+        )
+
+    heads_up_pairs = [
+        ("Add milk to groceries", "I've added milk to your groceries."),
+        ("How's it going?", "I added that to your shopping list."),
+        ("Note that I'm on call Friday", "I noted that you're on call Friday."),
+    ]
+    for idx, (user_msg, reply) in enumerate(heads_up_pairs, start=10):
+        assert turn_receipts((), _turn(idx, user_msg, reply)) == (HEADS_UP,), (
+            f"Expected heads-up for ({user_msg!r}, {reply!r})"
+        )
+
+
+def test_p46b_page_shows_receipts_as_plain_text() -> None:
+    import re
+
+    html = (REPO_ROOT / "web" / "index.html").read_text(encoding="utf-8")
+
+    def _js_function(source: str, name: str) -> str | None:
+        marker = f"function {name}("
+        lines = source.splitlines()
+        start: int | None = None
+        for idx, line in enumerate(lines):
+            if marker in line:
+                start = idx
+                break
+        if start is None:
+            return None
+        for end in range(start + 1, len(lines)):
+            if lines[end] == "    }":
+                return "\n".join(lines[start : end + 1])
+        return None
+
+    append_src = _js_function(html, "appendReceipts")
+    assert append_src is not None, "appendReceipts is missing from web/index.html"
+    assert "textContent" in append_src
+    assert "innerHTML" not in append_src
+    assert "insertAdjacentHTML" not in append_src
+
+    send_src = _js_function(html, "sendMessage")
+    assert send_src is not None, "sendMessage is missing from web/index.html"
+    assert send_src.count("appendReceipts(data.receipts)") >= 2
+
+    hist_src = _js_function(html, "loadHistory")
+    assert hist_src is not None, "loadHistory is missing from web/index.html"
+    assert "data.receipts" in hist_src
+    assert "appendReceipts(" in hist_src
+    assert re.search(
+        r"receipts\.length\s*===?\s*msgs\.length|msgs\.length\s*===?\s*receipts\.length",
+        hist_src,
+    )
+
+    style_start = html.index("<style>")
+    style_end = html.index("</style>", style_start)
+    style_src = html[style_start:style_end]
+    assert ".receipts" in style_src
+    assert ".receipt.warn" in style_src
+
+    inner_html_lines = [line for line in html.splitlines() if "innerHTML" in line]
+    assert inner_html_lines
+    assert all('= ""' in line for line in inner_html_lines)
