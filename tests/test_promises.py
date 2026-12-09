@@ -7722,3 +7722,31 @@ def test_p47b_quoted_emission_tags_never_cut_a_reply(
         out.emission
         == f"Wrap it like <emission>hi</emission> and the rest\n\n{continue_line}"
     )
+
+
+def test_p47c_lone_surrogates_and_noncharacters_dropped() -> None:
+    from skein.ingress import scrub_reply_text
+
+    assert scrub_reply_text("a\ud800b\ufffec\uffffd") == "abcd"
+
+    cartridge = load_cartridge(CARTRIDGE_PATH)
+    sid = "sess_p47c_surrogates_01"
+
+    class _SurrogateSeat:
+        last_error: str | None = None
+
+        def narrate(self, viewport: Any) -> str:
+            return "Hi\ud800 there\ufffe!"
+
+    ledger = SQLiteLedger(":memory:")
+    engine = SkeinEngine(cartridge, ledger, narrator_seat=_SurrogateSeat())
+    try:
+        out = engine.run_turn(sid, "Say hi", now_utc=FIXED_UTC)
+        assert out.verdict == "commit"
+        assert out.emission == "Hi there!"
+
+        entries, _ = engine.replay_state(sid)
+        committed = [e for e in entries if e.event_type == "turn_committed"]
+        assert committed[-1].payload["emission"] == "Hi there!"
+    finally:
+        ledger.close()
