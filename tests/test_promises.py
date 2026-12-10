@@ -7750,3 +7750,89 @@ def test_p47c_lone_surrogates_and_noncharacters_dropped() -> None:
         assert committed[-1].payload["emission"] == "Hi there!"
     finally:
         ledger.close()
+
+
+# ---------------------------------------------------------------------------
+# P48. Retire web_search and read_webpage; startup refuses cartridge/registry
+#      tool-line mismatch (Block 18c; 12-05 WT1A/TV1A, 12-08 RW1B)
+# ---------------------------------------------------------------------------
+def test_p48a_web_tools_are_retired(tmp_path: Path) -> None:
+    import importlib.util
+    import skein
+
+    tools = build_default_tool_registry(
+        db_path=tmp_path / "p48a.sqlite3",
+        now_fn=lambda: FIXED_UTC,
+    )
+    tool_names = tools.list_tools()
+    assert "web_search" not in tool_names
+    assert "read_webpage" not in tool_names
+    assert importlib.util.find_spec("skein.tools.web_search") is None
+    assert importlib.util.find_spec("skein.tools.webpage") is None
+    assert not hasattr(skein, "web_search") and "web_search" not in skein.__all__
+    assert not hasattr(skein, "read_webpage") and "read_webpage" not in skein.__all__
+
+    cartridge = load_cartridge(CARTRIDGE_PATH)
+    assert cartridge.version == "1.9.1"
+    cartridge_tool_names = {
+        el.attrib["name"].strip()
+        for el in cartridge.p1.findall(".//tool")
+        if el.attrib.get("name", "").strip()
+    }
+    assert cartridge_tool_names == set(tool_names)
+
+
+def test_p48b_startup_refuses_tool_line_mismatch(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import builtins
+    import chat as chat_mod
+    from skein.cartridge import CartridgeValidationError, check_tool_lines
+
+    tools = build_default_tool_registry(
+        db_path=tmp_path / "p48b.sqlite3",
+        now_fn=lambda: FIXED_UTC,
+    )
+    cartridge = load_cartridge(CARTRIDGE_PATH)
+    check_tool_lines(cartridge, tools.list_tools())
+
+    orig_xml = CARTRIDGE_PATH.read_text(encoding="utf-8")
+    extra_xml = orig_xml.replace(
+        "</capabilities>",
+        '      <tool name="ghost_tool">Unused test tool.</tool>\n    </capabilities>',
+        1,
+    )
+    extra_path = tmp_path / "blueprint_extra.xml"
+    extra_path.write_text(extra_xml, encoding="utf-8")
+    extra_cartridge = load_cartridge(extra_path)
+
+    with pytest.raises(CartridgeValidationError) as exc_extra:
+        check_tool_lines(extra_cartridge, tools.list_tools())
+    assert "ghost_tool" in str(exc_extra.value)
+
+    with pytest.raises(CartridgeValidationError) as exc_missing:
+        check_tool_lines(cartridge, (*tools.list_tools(), "orphan_tool"))
+    assert "orphan_tool" in str(exc_missing.value)
+
+    monkeypatch.setattr(chat_mod, "load_dotenv", lambda *args, **kwargs: {})
+    monkeypatch.setattr(chat_mod, "DEFAULT_CARTRIDGE", extra_path)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-fake")
+    monkeypatch.delenv("OPENAI_MODEL", raising=False)
+    monkeypatch.delenv("MODEL_OVERRIDE", raising=False)
+
+    input_calls = {"n": 0}
+
+    def _refuse_input(*args: Any, **kwargs: Any) -> str:
+        input_calls["n"] += 1
+        raise AssertionError("input() should not be called when tool lines mismatch")
+
+    monkeypatch.setattr(builtins, "input", _refuse_input)
+
+    capsys.readouterr()
+    rc = chat_mod.main(["--db", str(tmp_path / "p48b_chat.sqlite3")])
+    err = capsys.readouterr().err
+    assert rc != 0
+    assert "ghost_tool" in err
+    assert input_calls["n"] == 0
