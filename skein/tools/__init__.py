@@ -1,4 +1,4 @@
-"""Built-in local and keyless internet tools for Skein."""
+"""Built-in local tools plus Open-Meteo weather and Google News RSS for Skein."""
 
 from skein.tools.calendar_tool import (
     date_info,
@@ -25,8 +25,6 @@ from skein.tools.registry import (
 )
 from skein.tools.time_tool import get_current_time, make_time_tool
 from skein.tools.weather import get_weather, make_weather_tool
-from skein.tools.web_search import make_web_search_tool, web_search
-from skein.tools.webpage import make_webpage_tool, read_webpage
 
 __all__ = [
     "HttpGetFn",
@@ -47,12 +45,8 @@ __all__ = [
     "make_note_tools",
     "make_time_tool",
     "make_weather_tool",
-    "make_web_search_tool",
-    "make_webpage_tool",
     "normalize_note_text",
     "note_key",
     "offset_date",
-    "read_webpage",
     "replay_notes_entries",
-    "web_search",
 ]

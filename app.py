@@ -56,6 +56,7 @@ from adapters.openai_seat import (
     resolve_model_name,
 )
 from skein import (
+    CartridgeValidationError,
     CommandContext,
     CommandRegistry,
     NarratorSeat,
@@ -65,6 +66,7 @@ from skein import (
     ToolRegistry,
     build_default_registry,
     build_default_tool_registry,
+    check_tool_lines,
     group_turns,
     load_cartridge,
     parse_command,
@@ -775,6 +777,7 @@ def main(argv: list[str] | None = None) -> int:
         model_name = resolve_model_name(args.model)
         if check_model_allowed(model_name):
             print(f"Model override in use: {model_name} (MODEL_OVERRIDE).")
+        check_tool_lines(cartridge, tools.list_tools())
         seat = OpenAINarratorSeat(
             model=args.model,
             allow_untagged_fallback=True,
@@ -789,7 +792,7 @@ def main(argv: list[str] | None = None) -> int:
             tool_registry=tools,
             require_auth=args.require_auth,
         )
-    except (RuntimeError, ValueError) as exc:
+    except (RuntimeError, ValueError, CartridgeValidationError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 

@@ -13,6 +13,7 @@ from skein.cartridge import (
     Cartridge,
     CartridgeValidationError,
     GatedRegion,
+    check_tool_lines,
     load_cartridge,
 )
 from skein.clocks import (
@@ -111,8 +112,6 @@ from skein.tools import (
     get_news,
     get_weather,
     offset_date,
-    read_webpage,
-    web_search,
 )
 from skein.viewport import (
     LayerBundle,
@@ -184,6 +183,7 @@ __all__ = [
     "build_p0_kernel",
     "build_p4",
     "canonicalize",
+    "check_tool_lines",
     "collect_raw_refs",
     "commands_handler",
     "date_info",
@@ -213,7 +213,6 @@ __all__ = [
     "parse_utc_offset",
     "parse_xml",
     "read_turn_hash",
-    "read_webpage",
     "region_hash",
     "remove_raw",
     "replay",
@@ -224,5 +223,4 @@ __all__ = [
     "validate_band_coverage",
     "verify_chain",
     "verify_frozen_layers",
-    "web_search",
 ]

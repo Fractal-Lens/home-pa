@@ -1197,7 +1197,7 @@ def test_p14_startup_catches_unbumped_cartridge_and_kernel_edits_and_allows_bump
     assert expected_msg in capsys.readouterr().err
 
     # 2. Same one-word edit WITH a version bump (1.9.0 -> 1.10.0) -> starts, logs cartridge_release, commits.
-    bumped_xml = unbumped_xml.replace('version="1.9.0"', 'version="1.10.0"', 1)
+    bumped_xml = unbumped_xml.replace('version="1.9.1"', 'version="1.10.0"', 1)
     cart_file.write_text(bumped_xml, encoding="utf-8")
 
     srv_cart = web_app.create_server(
@@ -1286,7 +1286,7 @@ def test_p14_startup_catches_unbumped_cartridge_and_kernel_edits_and_allows_bump
     _, vp_preview = leg_eng.preview_viewport(legacy_sid, now_utc=evening_utc)
     # Manually write an older-style ledger (cartridge_release without cartridge_hash + turn_committed).
     leg_ledger.append(legacy_sid, "harness_release", {"version": skein_kernel.KERNEL_VERSION}, chronos_ts="2026-11-22T04:30:00Z")
-    leg_ledger.append(legacy_sid, "cartridge_release", {"cartridge_id": "pa_v1", "version": "1.9.0"}, chronos_ts="2026-11-22T04:30:00Z")
+    leg_ledger.append(legacy_sid, "cartridge_release", {"cartridge_id": "pa_v1", "version": "1.9.1"}, chronos_ts="2026-11-22T04:30:00Z")
     leg_ledger.append(legacy_sid, "scene_change", {"band": "evening"}, chronos_ts="2026-11-22T04:30:00Z")
     leg_ledger.append(
         legacy_sid,
@@ -2192,122 +2192,6 @@ def test_p21_resend_after_commit_returns_saved_reply_and_commits_once(
         assert fail_committed[0].payload["message_id"] == "33333333-4444-4555-8666-777777777777"
     finally:
         check_fail.close()
-
-
-# ---------------------------------------------------------------------------
-# P22. Webpage fetching blocks SSRF redirects, non-global/IPv4-mapped IPv6 targets, and DNS failures
-# ---------------------------------------------------------------------------
-def test_p22_webpage_ssrf_blocks_redirects_and_ipv4_mapped_ipv6(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from http.server import BaseHTTPRequestHandler, HTTPServer
-    import socket as sock_mod
-
-    import skein.tools.webpage as webpage_mod
-
-    # 1. IPv4-mapped IPv6 literals, CGNAT, and bare local targets are refused immediately
-    #    and NEVER trigger Tavily Extract fallback.
-    tavily_calls = {"count": 0}
-
-    def _spy_tavily_extract(payload: dict[str, Any], api_key: str) -> dict[str, Any]:
-        tavily_calls["count"] += 1
-        return {"results": [{"url": payload["urls"][0], "raw_content": "SHOULD NEVER RUN"}]}
-
-    for blocked_url in (
-        "http://[::ffff:127.0.0.1]/",
-        "http://[::ffff:169.254.169.254]/latest/meta-data/",
-        "http://100.64.0.1/",  # CGNAT non-global range
-        "localhost:8000",
-        "127.0.0.1",
-        "[::ffff:127.0.0.1]",
-    ):
-        res = webpage_mod.read_webpage(blocked_url, tavily_extract=_spy_tavily_extract)
-        assert "error" in res, f"Expected SSRF block for {blocked_url}"
-    assert tavily_calls["count"] == 0
-
-    # 2. DNS failure / empty DNS result fails CLOSED (blocked, never allowed).
-    monkeypatch.setattr(
-        sock_mod,
-        "getaddrinfo",
-        lambda host, port: (_ for _ in ()).throw(OSError("DNS lookup failed")),
-    )
-    assert webpage_mod._is_blocked_host("unresolvable.invalid.example", resolve_dns=True) is True
-    monkeypatch.setattr(sock_mod, "getaddrinfo", lambda host, port: [])
-    assert webpage_mod._is_blocked_host("empty-dns.invalid.example", resolve_dns=True) is True
-    monkeypatch.undo()
-
-    # 3. A 302 redirect targeting 127.0.0.1 must be blocked BEFORE the private server is contacted!
-    private_hits = {"count": 0}
-
-    class _PrivateSpyHandler(BaseHTTPRequestHandler):
-        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
-            return
-
-        def do_GET(self) -> None:  # noqa: N802
-            private_hits["count"] += 1
-            body = b"TOP SECRET METADATA"
-            self.send_response(200)
-            self.send_header("Content-Type", "text/plain")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-    private_srv = HTTPServer(("127.0.0.1", 0), _PrivateSpyHandler)
-    private_port = private_srv.server_port
-
-    class _RedirectorHandler(BaseHTTPRequestHandler):
-        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
-            return
-
-        def do_GET(self) -> None:  # noqa: N802
-            self.send_response(302)
-            self.send_header("Location", f"http://127.0.0.1:{private_port}/secret")
-            self.end_headers()
-
-    redir_srv = HTTPServer(("127.0.0.1", 0), _RedirectorHandler)
-    redir_port = redir_srv.server_port
-
-    t_priv = threading.Thread(target=private_srv.serve_forever, daemon=True)
-    t_redir = threading.Thread(target=redir_srv.serve_forever, daemon=True)
-    t_priv.start()
-    t_redir.start()
-
-    try:
-        # Direct fetch via _default_page_fetch (using _SafeRedirectHandler) hits redirector,
-        # inspects 302 Location: http://127.0.0.1:<private_port>/secret, and aborts BEFORE connecting.
-        with pytest.raises(urllib.error.URLError, match="Blocked redirect"):
-            webpage_mod._default_page_fetch(f"http://127.0.0.1:{redir_port}/start", timeout_s=5.0)
-        assert private_hits["count"] == 0
-
-        # End-to-end through read_webpage: simulate a public host whose request reaches redir_srv
-        # and returns 302 -> 127.0.0.1:<private_port>; verify read_webpage returns an error and
-        # the private spy server STILL receives zero requests!
-        real_is_blocked = webpage_mod._is_blocked_host
-
-        def _allow_only_fake_public(host: str, *, resolve_dns: bool) -> bool:
-            if host.strip().lower() == "public-redirect.example":
-                return False
-            return real_is_blocked(host, resolve_dns=resolve_dns)
-
-        monkeypatch.setattr(webpage_mod, "_is_blocked_host", _allow_only_fake_public)
-        res_redir = webpage_mod.read_webpage(
-            "http://public-redirect.example/start",
-            http_fetch=lambda _u: webpage_mod._default_page_fetch(
-                f"http://127.0.0.1:{redir_port}/start", timeout_s=5.0
-            ),
-            tavily_extract=_spy_tavily_extract,
-        )
-        assert "error" in res_redir
-        assert "Blocked redirect" in res_redir["error"]
-        assert private_hits["count"] == 0
-        assert tavily_calls["count"] == 0
-    finally:
-        redir_srv.shutdown()
-        redir_srv.server_close()
-        private_srv.shutdown()
-        private_srv.server_close()
-        t_redir.join(timeout=2)
-        t_priv.join(timeout=2)
 
 
 # ---------------------------------------------------------------------------
@@ -3742,7 +3626,7 @@ def test_p32_cartridge_v190_rules_retry_offer_and_clean_upgrade_from_v180(
 
     # 1. Live cartridge loads at 1.9.0 with r_plain_text, r_time, updated memory/continuity, and retry_offer.
     live = load_cartridge(CARTRIDGE_PATH)
-    assert live.version == "1.9.0"
+    assert live.version == "1.9.1"
 
     rules_by_id = {
         elem.attrib.get("id", ""): (elem.text or "")
@@ -3768,7 +3652,7 @@ def test_p32_cartridge_v190_rules_retry_offer_and_clean_upgrade_from_v180(
     # 2. Startup against an existing ledger recorded at 1.8.0 logs a cartridge_release cleanly.
     v180_xml = (
         CARTRIDGE_PATH.read_text(encoding="utf-8")
-        .replace('version="1.9.0"', 'version="1.8.0"', 1)
+        .replace('version="1.9.1"', 'version="1.8.0"', 1)
         .replace("Reply in plain text only.", "Old v1.8.0 placeholder.")
     )
     v180_path = tmp_path / "pa_v1_8_0.xml"
@@ -3803,14 +3687,14 @@ def test_p32_cartridge_v190_rules_retry_offer_and_clean_upgrade_from_v180(
         verify_chain(entries)
         releases = [e for e in entries if e.event_type == "cartridge_release"]
         assert any(
-            e.payload.get("version") == "1.9.0" and e.payload.get("cartridge_hash")
+            e.payload.get("version") == "1.9.1" and e.payload.get("cartridge_hash")
             for e in releases
         )
         # Subsequent turn on 1.9.0 commits cleanly without tripping Tripwire.
         eng_new = SkeinEngine(live, ledger2)
         t2 = eng_new.run_turn(sid, "Hello on 1.9.0", now_utc=FIXED_UTC)
         assert t2.verdict == "commit"
-        assert t2.state.cartridge_version == "1.9.0"
+        assert t2.state.cartridge_version == "1.9.1"
         assert t2.state.turns == 2
     finally:
         ledger2.close()
@@ -4027,7 +3911,7 @@ def test_p34_per_user_private_sessions_isolation_session_secret_and_chat_dev_db(
     # Seed Alice's session on an older 1.8.0 cartridge to verify lazy ensure_startup_releases per session!
     v180_xml = (
         CARTRIDGE_PATH.read_text(encoding="utf-8")
-        .replace('version="1.9.0"', 'version="1.8.0"', 1)
+        .replace('version="1.9.1"', 'version="1.8.0"', 1)
         .replace("Reply in plain text only.", "Older 1.8.0 rule.")
     )
     v180_path = tmp_path / "p34_v180.xml"
@@ -4190,7 +4074,7 @@ def test_p34_per_user_private_sessions_isolation_session_secret_and_chat_dev_db(
         for s, et, pj in all_ledger_rows
         if s == sid_alice and et == "cartridge_release"
     ]
-    assert sum(1 for r in alice_cart_releases if r.get("version") == "1.9.0") == 1
+    assert sum(1 for r in alice_cart_releases if r.get("version") == "1.9.1") == 1
 
     full_dump = json.dumps(captured_payloads) + json.dumps(all_ledger_rows) + json.dumps(all_raw_rows)
     for forbidden in (
@@ -7750,3 +7634,89 @@ def test_p47c_lone_surrogates_and_noncharacters_dropped() -> None:
         assert committed[-1].payload["emission"] == "Hi there!"
     finally:
         ledger.close()
+
+
+# ---------------------------------------------------------------------------
+# P48. Retire web_search and read_webpage; startup refuses cartridge/registry
+#      tool-line mismatch (Block 18c; 12-05 WT1A/TV1A, 12-08 RW1B)
+# ---------------------------------------------------------------------------
+def test_p48a_web_tools_are_retired(tmp_path: Path) -> None:
+    import importlib.util
+    import skein
+
+    tools = build_default_tool_registry(
+        db_path=tmp_path / "p48a.sqlite3",
+        now_fn=lambda: FIXED_UTC,
+    )
+    tool_names = tools.list_tools()
+    assert "web_search" not in tool_names
+    assert "read_webpage" not in tool_names
+    assert importlib.util.find_spec("skein.tools.web_search") is None
+    assert importlib.util.find_spec("skein.tools.webpage") is None
+    assert not hasattr(skein, "web_search") and "web_search" not in skein.__all__
+    assert not hasattr(skein, "read_webpage") and "read_webpage" not in skein.__all__
+
+    cartridge = load_cartridge(CARTRIDGE_PATH)
+    assert cartridge.version == "1.9.1"
+    cartridge_tool_names = {
+        el.attrib["name"].strip()
+        for el in cartridge.p1.findall(".//tool")
+        if el.attrib.get("name", "").strip()
+    }
+    assert cartridge_tool_names == set(tool_names)
+
+
+def test_p48b_startup_refuses_tool_line_mismatch(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import builtins
+    import chat as chat_mod
+    from skein.cartridge import CartridgeValidationError, check_tool_lines
+
+    tools = build_default_tool_registry(
+        db_path=tmp_path / "p48b.sqlite3",
+        now_fn=lambda: FIXED_UTC,
+    )
+    cartridge = load_cartridge(CARTRIDGE_PATH)
+    check_tool_lines(cartridge, tools.list_tools())
+
+    orig_xml = CARTRIDGE_PATH.read_text(encoding="utf-8")
+    extra_xml = orig_xml.replace(
+        "</capabilities>",
+        '      <tool name="ghost_tool">Unused test tool.</tool>\n    </capabilities>',
+        1,
+    )
+    extra_path = tmp_path / "blueprint_extra.xml"
+    extra_path.write_text(extra_xml, encoding="utf-8")
+    extra_cartridge = load_cartridge(extra_path)
+
+    with pytest.raises(CartridgeValidationError) as exc_extra:
+        check_tool_lines(extra_cartridge, tools.list_tools())
+    assert "ghost_tool" in str(exc_extra.value)
+
+    with pytest.raises(CartridgeValidationError) as exc_missing:
+        check_tool_lines(cartridge, (*tools.list_tools(), "orphan_tool"))
+    assert "orphan_tool" in str(exc_missing.value)
+
+    monkeypatch.setattr(chat_mod, "load_dotenv", lambda *args, **kwargs: {})
+    monkeypatch.setattr(chat_mod, "DEFAULT_CARTRIDGE", extra_path)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-fake")
+    monkeypatch.delenv("OPENAI_MODEL", raising=False)
+    monkeypatch.delenv("MODEL_OVERRIDE", raising=False)
+
+    input_calls = {"n": 0}
+
+    def _refuse_input(*args: Any, **kwargs: Any) -> str:
+        input_calls["n"] += 1
+        raise AssertionError("input() should not be called when tool lines mismatch")
+
+    monkeypatch.setattr(builtins, "input", _refuse_input)
+
+    capsys.readouterr()
+    rc = chat_mod.main(["--db", str(tmp_path / "p48b_chat.sqlite3")])
+    err = capsys.readouterr().err
+    assert rc != 0
+    assert "ghost_tool" in err
+    assert input_calls["n"] == 0

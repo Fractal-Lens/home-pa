@@ -30,12 +30,14 @@ from adapters.openai_seat import (
     resolve_model_name,
 )
 from skein import (
+    CartridgeValidationError,
     CommandContext,
     SQLiteLedger,
     SkeinEngine,
     SkeinIntegrityError,
     build_default_registry,
     build_default_tool_registry,
+    check_tool_lines,
     load_cartridge,
 )
 
@@ -96,12 +98,13 @@ def main(argv: list[str] | None = None) -> int:
         model_name = resolve_model_name(args.model)
         if check_model_allowed(model_name):
             print(f"Model override in use: {model_name} (MODEL_OVERRIDE).")
+        check_tool_lines(cartridge, tools.list_tools())
         seat = OpenAINarratorSeat(
             model=args.model,
             allow_untagged_fallback=True,
             tool_registry=tools,
         )
-    except (RuntimeError, ValueError) as exc:
+    except (RuntimeError, ValueError, CartridgeValidationError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
