@@ -126,8 +126,6 @@ def test_tools_and_command_listing_commands_are_dynamic_readonly_and_case_strict
         assert res is not None and res.ok is True
         assert "get_weather" in res.output
         assert "get_current_time" in res.output
-        assert "web_search" in res.output
-        assert "read_webpage" in res.output
         assert "save_note" in res.output
         assert "get_notes" in res.output
         assert "remove_note" in res.output
@@ -206,7 +204,7 @@ def test_diagnostic_command_does_not_call_openai_mutate_sqlite_or_change_p0_p3(
         assert "low" in text
         assert "medium" in text
         assert "sess_diag_1" in text
-        assert "1.9.0" in text
+        assert "1.9.1" in text
         assert "Turns: 1" in text
         assert frozen_before in text
         assert "P0" in text and "P1" in text and "P2" in text and "P3" in text and "P4" in text

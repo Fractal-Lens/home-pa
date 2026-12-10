@@ -184,7 +184,7 @@ def test_cartridge_release_event_authorizes_p1_upgrade_without_tripping_claim_2(
     upgraded_xml = tmp_path / "pa_v2.xml"
     upgraded_xml.write_text(
         CARTRIDGE_PATH.read_text(encoding="utf-8")
-        .replace('version="1.9.0"', 'version="2.0.0"')
+        .replace('version="1.9.1"', 'version="2.0.0"')
         .replace("Personal Assistant", "Personal Assistant v2"),
         encoding="utf-8",
     )
@@ -215,7 +215,7 @@ def test_cartridge_release_authorizes_p3_band_text_update_across_restart(
     v1_xml = tmp_path / "pa_v1_0.xml"
     v1_xml.write_text(
         CARTRIDGE_PATH.read_text(encoding="utf-8")
-        .replace('version="1.9.0"', 'version="1.0.0"')
+        .replace('version="1.9.1"', 'version="1.0.0"')
         .replace("calm, relaxed, unhurried tone.", "calm, concise wind-down tone."),
         encoding="utf-8",
     )

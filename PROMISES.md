@@ -25,7 +25,7 @@ Every behavioral promise in SkeinLite is guarded by a real automated test in [`t
 | P19 | The repo ships the complete unmodified Apache 2.0 `LICENSE`, `NOTICE`, and `pyproject.toml` license-files | `test_p19_full_apache_license_and_notice_files` |
 | P20 | PWA static routes serve safely, `/api/*` sends `Cache-Control: no-store`, history paginates, and `sw.js` never caches `/api/` | `test_p20_pwa_assets_headers_no_store_and_history_pagination` |
 | P21 | A resend with the same `message_id` after commit returns the saved reply with no new seat call, and exactly one turn commits (provider billing when the seat succeeds but the save fails is unmeasured) | `test_p21_resend_after_commit_returns_saved_reply_and_commits_once` |
-| P22 | Webpage fetching blocks SSRF redirects, non-global and IPv4-mapped IPv6 targets, and fails closed on DNS errors | `test_p22_webpage_ssrf_blocks_redirects_and_ipv4_mapped_ipv6` |
+| P22 | Webpage fetching blocks SSRF redirects, non-global and IPv4-mapped IPv6 targets, and fails closed on DNS errors. Retired 2026-12-09 (Block 18c, RW1B): read_webpage removed | retired |
 | P23 | Missing emission tags never trigger a second paid call when fallback is on; `skein:` commands are case-insensitive and handle unknowns locally | `test_p23_no_second_call_for_untagged_fallback_and_forgiving_commands` |
 | P24 | `GET /api/history` never waits behind an in-flight turn, and seat errors remain scoped to their own request | `test_p24_history_never_waits_for_slow_turn_and_errors_stay_scoped` |
 | P25 | Multi-event turns commit atomically via `append_batch` or roll back completely with zero partial entries | `test_p25_turn_commits_atomically_via_append_batch_or_rolls_back_completely` |
