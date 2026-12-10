@@ -82,11 +82,12 @@ def test_error_hierarchy_splits_input_vs_integrity() -> None:
 
 
 def test_pythonhashseed_cross_process_golden_determinism() -> None:
+    # Cartridge pa_v1 1.9.1 (Block 18c: web_search and read_webpage tool lines removed; ADR-006 status line).
     expected_frozen = (
-        "sha256:c14n-v1:480d0ff4a11de9e686fa225c199709b6f012a835b3b257b5ee4247ca0c976f54"
+        "sha256:c14n-v1:986930163c86a8cf3842251481c055c26e7f5703ce4f5aa099355c44fd25141b"
     )
     expected_entry_hash = (
-        "sha256:ledger-v1:fb9c6aa5d6b5e054ae6d6ff45c926f7a01b9565eeae5fcb3f088aab477845513"
+        "sha256:ledger-v1:7dde8816ff5626c4289198d3ae9d3c024e784e688115f5a07a3dd3863251901c"
     )
     snippet = (
         "import json; "
