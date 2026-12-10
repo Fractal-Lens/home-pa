@@ -98,21 +98,14 @@ def build_default_tool_registry(
     session_id: str = "",
     http_get: HttpGetFn | None = None,
     now_fn: Callable[[], datetime] | None = None,
-    search_fetch: Callable[[str], str] | None = None,
-    tavily_fetch: Callable[[dict[str, Any], str], dict[str, Any]] | None = None,
     news_fetch: Callable[[str], str] | None = None,
-    page_fetch: Callable[[str], tuple[str, str, str]] | None = None,
-    tavily_extract: Callable[[dict[str, Any], str], dict[str, Any]] | None = None,
-    tavily_api_key: str | None = None,
 ) -> ToolRegistry:
-    """Create the default registry with free, keyless local & web tools."""
+    """Create the default registry with local tools plus Open-Meteo weather and Google News RSS."""
     from skein.tools.calendar_tool import make_calendar_tools
     from skein.tools.news import make_news_tool
     from skein.tools.notes import make_note_tools
     from skein.tools.time_tool import make_time_tool
     from skein.tools.weather import make_weather_tool
-    from skein.tools.web_search import make_web_search_tool
-    from skein.tools.webpage import make_webpage_tool
 
     effective_tz = default_timezone if default_timezone is not None else timezone
     _ = db_path, session_id
@@ -120,15 +113,7 @@ def build_default_tool_registry(
     registry = ToolRegistry()
     registry.register(make_weather_tool(http_get=http_get))
     registry.register(make_time_tool(now_fn=now_fn, default_timezone=effective_tz))
-    registry.register(make_web_search_tool(http_fetch=search_fetch, tavily_fetch=tavily_fetch))
     registry.register(make_news_tool(http_fetch=news_fetch))
-    registry.register(
-        make_webpage_tool(
-            http_fetch=page_fetch,
-            tavily_extract=tavily_extract,
-            tavily_api_key=tavily_api_key,
-        )
-    )
     for spec in make_note_tools():
         registry.register(spec)
     for spec in make_calendar_tools(now_fn=now_fn, default_timezone=effective_tz):

@@ -49,7 +49,6 @@ Configure via `.env` (loaded automatically on startup) or environment variables.
 | `LONG_OUTPUT_TOKENS` | `6000` (positive whole number) | No | Per-call output token cap used for one chat turn after `skein: long`; invalid values are refused at startup. |
 | `MODEL_VERBOSITY` | `medium` (`low` \| `medium` \| `high`) | No | Response verbosity passed in `text.verbosity`; invalid values are refused at startup. |
 | `MODEL_TIMEOUT_S` | `120` (positive number, seconds) | No | Per-call HTTP timeout in seconds (timeouts are never retried); invalid values are refused at startup. |
-| `TAVILY_API_KEY` | `tvly-...` | No | Enables Tavily primary `web_search` and selective `read_webpage` extraction; falls back to DuckDuckGo when unset. |
 | `ALLOWED_EMAILS` | `you@example.com,other@example.com` | Yes when auth is on | Comma-separated allow-list of verified Google account emails. Required for `--require-auth`, non-loopback binds, or `ALLOWED_HOSTS`. |
 | `ALLOWED_HOSTS` | `<your-domain>` | Behind proxy | Comma-separated hostnames allowed in `Host` / `Origin` headers (enforces auth when set). |
 | `SESSION_SECRET` | `<long-random-secret>` | Yes when auth is on | Secret key for HMAC-SHA256 per-user session IDs. Refuses startup if missing when auth is enabled. |

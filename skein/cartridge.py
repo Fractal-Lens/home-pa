@@ -6,6 +6,7 @@ and Rule 5 (gated content never appears in P1).
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 import xml.etree.ElementTree as ET
@@ -193,4 +194,33 @@ def load_cartridge(path: Path | str) -> Cartridge:
         authored_lines=authored_lines,
         utc_offset=utc_offset,
         content_hash=region_hash(root),
+    )
+
+
+def check_tool_lines(cartridge: Cartridge, tool_names: Iterable[str]) -> None:
+    """Verify cartridge `<tool name="...">` lines match the registered tool names."""
+    cartridge_tools = {
+        el.attrib["name"].strip()
+        for el in cartridge.p1.findall(".//tool")
+        if el.attrib.get("name", "").strip()
+    }
+    registered_tools = {name.strip() for name in tool_names if name.strip()}
+
+    extra_in_cartridge = sorted(cartridge_tools - registered_tools)
+    missing_from_cartridge = sorted(registered_tools - cartridge_tools)
+    if not extra_in_cartridge and not missing_from_cartridge:
+        return
+
+    parts: list[str] = []
+    if extra_in_cartridge:
+        parts.append(
+            "cartridge lists unregistered tool(s): " + ", ".join(extra_in_cartridge)
+        )
+    if missing_from_cartridge:
+        parts.append(
+            "registered tool(s) missing from cartridge: "
+            + ", ".join(missing_from_cartridge)
+        )
+    raise CartridgeValidationError(
+        "Cartridge tool lines do not match registered tools: " + "; ".join(parts) + "."
     )
