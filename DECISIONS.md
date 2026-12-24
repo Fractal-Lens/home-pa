@@ -120,6 +120,7 @@
 - **Context:** Retrying a live reply solely because `<emission>` tags were omitted doubled API spend when untagged fallback was already enabled; strict casing on `skein:` commands sent typos to the model; markdown formatting cluttered chat bubbles.
 - **Decision:** Set `emission_retries_left = 0` when `allow_untagged_fallback=True` (strict retry behavior stays unchanged when fallback is off); make `skein:` commands case-insensitive with optional spaces and handle unknown commands locally; update `cartridges/pa_v1/blueprint.xml` to v1.9.0 with `r_plain_text`, `r_time`, updated window guidance, and `retry_offer`.
 - **Consequence:** Untagged replies in live web/CLI chat cost one API call instead of two, mistyped local commands never leak to the model, and replies render cleanly as plain text.
+- **Status update (2026-12-23):** The untagged fallback no longer passes on a damaged or unmatched wrapper tag at the start or end of a reply (F55, F37). Saved replies are cleaned the same way when they are shown or sent as history; the ledger is unchanged. Guarded by P47.
 
 ---
 
