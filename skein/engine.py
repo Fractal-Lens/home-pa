@@ -24,7 +24,12 @@ import xml.etree.ElementTree as ET
 from skein.canon import canonicalize, make_element, region_hash
 from skein.cartridge import Cartridge
 from skein.clocks import parse_timezone, resolve_band
-from skein.ingress import IngressError, normalize, scrub_reply_text
+from skein.ingress import (
+    IngressError,
+    normalize,
+    scrub_reply_text,
+    strip_stray_reply_tags,
+)
 import skein.kernel as _kernel
 from skein.layers import LAYER_P2, LAYER_P3
 from skein.ledger import (
@@ -278,7 +283,7 @@ def _make_reducer(keep_turns: int):
             turns += 1
             last_turn_ts = entry.chronos_ts
             u_txt = str(payload.get("player_input", ""))
-            a_txt = str(payload.get("emission", ""))
+            a_txt = strip_stray_reply_tags(str(payload.get("emission", "")))
             recent.append(
                 CommittedTurn(
                     player_input=u_txt,
@@ -753,7 +758,9 @@ class SkeinEngine:
                 if existing.payload.get("message_id") == clean_msg_id:
                     return TurnOutcome(
                         verdict="commit",
-                        emission=str(existing.payload.get("emission", "")),
+                        emission=strip_stray_reply_tags(
+                            str(existing.payload.get("emission", ""))
+                        ),
                         viewport=None,
                         state=state,
                         receipts=turn_receipts(tc_entries, existing),

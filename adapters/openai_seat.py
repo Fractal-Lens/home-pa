@@ -39,6 +39,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 from skein.canon import canonicalize, parse as parse_xml
+from skein.ingress import repair_damaged_opening_tag, strip_stray_reply_tags
 from skein.tools.registry import ToolRegistry
 from skein.viewport import Viewport
 
@@ -143,6 +144,7 @@ def _extract_balanced_emission(raw_text: str) -> str | None:
 
 def extract_emission(raw_text: str, *, allow_unbalanced: bool = True) -> str | None:
     """Extract the inner prose from <emission>...</emission> (or whole-reply <em>...</em> shorthand)."""
+    raw_text = repair_damaged_opening_tag(raw_text)
     inner = _extract_balanced_emission(raw_text)
     if inner is None:
         match = (
@@ -336,6 +338,7 @@ def _is_max_output_tokens_incomplete(response_json: dict[str, Any]) -> bool:
 def _strip_unclosed_opening_tag(raw_text: str) -> str:
     """If an unclosed `<emission>` or `<em>` tag opened, keep text after the first one
     (stripping any further opening tags directly after it)."""
+    raw_text = repair_damaged_opening_tag(raw_text)
     first_match = _OPEN_EMISSION_TAG_RE.search(raw_text)
     if first_match is None:
         return raw_text.strip()
@@ -659,7 +662,7 @@ class OpenAINarratorSeat:
                         if raw_text
                         else None
                     )
-                    visible = (
+                    visible = strip_stray_reply_tags(
                         extracted
                         if extracted is not None
                         else _strip_unclosed_opening_tag(raw_text)
@@ -670,7 +673,7 @@ class OpenAINarratorSeat:
                         cached_tokens=total_cached,
                         output_tokens=total_out,
                         prompt_cache_key=cache_key,
-                        emission_tagged=(extracted is not None),
+                        emission_tagged=(extracted is not None and bool(visible)),
                         tool_calls=tuple(executed_tools),
                         cache_write_tokens=total_cache_write,
                         service_tier=reported_tier,
@@ -741,29 +744,39 @@ class OpenAINarratorSeat:
                     return ""
 
                 emission = extract_emission(raw_text)
+                cleaned_emission = (
+                    strip_stray_reply_tags(emission) if emission is not None else None
+                )
                 self.last_usage = UsageStats(
                     model=self.model,
                     input_tokens=total_in,
                     cached_tokens=total_cached,
                     output_tokens=total_out,
                     prompt_cache_key=cache_key,
-                    emission_tagged=(emission is not None),
+                    emission_tagged=bool(cleaned_emission),
                     tool_calls=tuple(executed_tools),
                     cache_write_tokens=total_cache_write,
                     service_tier=reported_tier,
                 )
                 if emission is not None:
-                    return emission
+                    if cleaned_emission:
+                        return cleaned_emission
+                    self.last_error = "Model returned an empty or untagged reply."
+                    return ""
                 if emission_retries_left > 0:
                     emission_retries_left -= 1
                     continue
 
-                if self.allow_untagged_fallback and last_raw_text.strip():
-                    return last_raw_text.strip()
+                if self.allow_untagged_fallback:
+                    fallback_text = strip_stray_reply_tags(last_raw_text)
+                    if fallback_text:
+                        return fallback_text
                 self.last_error = "Model returned an empty or untagged reply."
                 return ""
 
-        if self.allow_untagged_fallback and last_raw_text.strip():
-            return last_raw_text.strip()
+        if self.allow_untagged_fallback:
+            fallback_text = strip_stray_reply_tags(last_raw_text)
+            if fallback_text:
+                return fallback_text
         self.last_error = "Model returned an empty or untagged reply."
         return ""

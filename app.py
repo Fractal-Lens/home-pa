@@ -72,6 +72,7 @@ from skein import (
     parse_command,
     turn_receipts,
 )
+from skein.ingress import strip_stray_reply_tags
 
 DEFAULT_CARTRIDGE = REPO_ROOT / "cartridges" / "pa_v1" / "blueprint.xml"
 DEFAULT_DB = REPO_ROOT / "pa_chat.sqlite3"
@@ -123,7 +124,7 @@ def _read_history(db_path: Path, cartridge_path: Path, session_id: str) -> list[
             if entry.event_type != "turn_committed":
                 continue
             user_text = str(entry.payload.get("player_input", "")).strip()
-            assistant_text = str(entry.payload.get("emission", "")).strip()
+            assistant_text = strip_stray_reply_tags(str(entry.payload.get("emission", "")))
             if user_text:
                 messages.append({"role": "user", "text": user_text})
             if assistant_text:
@@ -144,7 +145,7 @@ def _read_history_with_receipts(
         receipts: list[list[str]] = []
         for tc_entries, turn_entry in group_turns(entries):
             user_text = str(turn_entry.payload.get("player_input", "")).strip()
-            assistant_text = str(turn_entry.payload.get("emission", "")).strip()
+            assistant_text = strip_stray_reply_tags(str(turn_entry.payload.get("emission", "")))
             if user_text:
                 messages.append({"role": "user", "text": user_text})
                 receipts.append([])

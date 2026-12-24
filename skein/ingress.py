@@ -14,6 +14,12 @@ MAX_INPUT_BYTES = 16_384
 
 _HORIZ_WS = re.compile(r"[ \t]+")
 _EXCESS_NEWLINES = re.compile(r"\n{3,}")
+_DAMAGED_OPEN_EMISSION_RE = re.compile(
+    r"^(\s*<emission)(?![A-Za-z0-9_:-]*/?>)",
+    re.IGNORECASE,
+)
+_TRAILING_DAMAGED_CLOSE_RE = re.compile(r"</emission$", re.IGNORECASE)
+_WRAPPER_TAG_RE = re.compile(r"<(/?)(?:emission|em)>", re.IGNORECASE)
 
 
 class IngressError(SkeinInputError):
@@ -38,6 +44,57 @@ def scrub_reply_text(text: str) -> str:
     """Normalize CRLF/CR to LF and remove disallowed control chars, lone surrogates, and U+FFFE/U+FFFF."""
     normalized = text.replace("\r\n", "\n").replace("\r", "\n")
     return "".join(ch for ch in normalized if _disallowed_char_reason(ch) is None)
+
+
+def repair_damaged_opening_tag(text: str) -> str:
+    """Restore a missing `>` on a leading `<emission` tag, leaving complete or longer tags alone."""
+    return _DAMAGED_OPEN_EMISSION_RE.sub(r"\1>", text, count=1)
+
+
+def strip_stray_reply_tags(text: str) -> str:
+    """Strip whitespace and remove damaged or unmatched wrapper tags at either end of `text`.
+
+    Wrapper tags are `<emission>`, `</emission>`, `<em>`, and `</em>` (case-insensitive,
+    treated as interchangeable when pairing). Matched pairs and inline tags are kept whole.
+    """
+    cleaned = text
+    while True:
+        cleaned = cleaned.strip()
+        if not cleaned:
+            return ""
+        leading_damaged = _DAMAGED_OPEN_EMISSION_RE.match(cleaned)
+        if leading_damaged is not None:
+            cleaned = cleaned[leading_damaged.end() :]
+            continue
+        trailing_damaged = _TRAILING_DAMAGED_CLOSE_RE.search(cleaned)
+        if trailing_damaged is not None:
+            cleaned = cleaned[: trailing_damaged.start()]
+            continue
+
+        tags = list(_WRAPPER_TAG_RE.finditer(cleaned))
+        if not tags:
+            return cleaned
+
+        stack: list[int] = []
+        unmatched: set[int] = set()
+        for idx, match in enumerate(tags):
+            if match.group(1):
+                if stack:
+                    stack.pop()
+                else:
+                    unmatched.add(idx)
+            else:
+                stack.append(idx)
+        unmatched.update(stack)
+
+        if 0 in unmatched and tags[0].start() == 0:
+            cleaned = cleaned[tags[0].end() :]
+            continue
+        last_idx = len(tags) - 1
+        if last_idx in unmatched and tags[last_idx].end() == len(cleaned):
+            cleaned = cleaned[: tags[last_idx].start()]
+            continue
+        return cleaned
 
 
 def normalize(raw: str, *, max_bytes: int = MAX_INPUT_BYTES) -> str:
