@@ -1,6 +1,6 @@
 # Launch guide
 
-This guide puts SkeinLite Home PA online for your household: one small Linux server, HTTPS through Caddy, Google sign-in through Firebase, and a list of who's allowed in. It's the setup my household runs. Plan on about an hour the first time.
+This guide puts Home Personal Assistant online for your household: one small Linux server, HTTPS through Caddy, Google sign-in through Firebase, and a list of who's allowed in. It's the setup my household runs. Plan on about an hour the first time.
 
 ## How to use this guide
 
@@ -20,9 +20,9 @@ This guide puts SkeinLite Home PA online for your household: one small Linux ser
 - An **OpenAI API key** with billing turned on.
 - A **Google account** for Google Cloud (the server) and Firebase (sign-in).
 - The **email addresses** of everyone who should be able to sign in. They must be Google accounts.
-- A **password manager** or another safe place for two secrets.
+- A **password manager** or another safe place for two secrets: your OpenAI key and the app's session secret.
 
-Want to try it first? Run it on your own computer with the README's "Try it on your computer in five minutes". Come back here when you're ready to put it online.
+Want to try it first? Run it on your own computer with the [README](README.md)'s "Try it on your computer in five minutes". Come back here when you're ready to put it online.
 
 ## Fixed names
 
@@ -44,7 +44,8 @@ Wherever you see one of these in angle brackets, replace it, brackets included. 
 | --- | --- | --- |
 | `<ip>` | The server's external IP address, like `203.0.113.7` | Step 1 |
 | `<address>` | The app's web address, like `203-0-113-7.sslip.io` or `pa.example.com` | Step 2 |
-| `<release>` | The release to install, like `v1.0.0`: the newest one on the repo's Releases page | Step 6 |
+| `<openai-key>` | Your OpenAI API key, starting `sk-` | What you need |
+| `<release>` | The release to install, like `v0.1.18c1`: the newest one on the repo's Releases page | Step 6 |
 | `<project>` | Your Firebase project ID | Step 7 |
 | `<api-key>` and `<app-id>` | Your Firebase web app's API key and App ID | Step 7 |
 | `<secret>` | A long random secret for `SESSION_SECRET` | Step 8 |
@@ -177,6 +178,12 @@ systemctl is-active caddy
 
 **Where:** server terminal, then a browser for the release name.
 
+- Work from `/opt`, a folder the app's user can read. Git and Python stop with "Permission denied" if you run them as that user from your own home folder.
+
+```bash
+cd /opt
+```
+
 - The app runs as its own user, `skein`, which can't log in and can't touch anything else on the machine.
 
 ```bash
@@ -187,10 +194,10 @@ sudo useradd --system --no-create-home --shell /usr/sbin/nologin skein
 sudo install -d -o skein -g skein -m 755 /opt/skein-harness
 ```
 
-- Look up `<release>` on https://github.com/fractal-lens/skein/releases. Use the newest release, never a random commit.
+- Look up `<release>` on https://github.com/Fractal-Lens/home-pa/releases. Use the newest release, never a random commit.
 
 ```bash
-sudo -u skein git clone --branch <release> https://github.com/fractal-lens/skein /opt/skein-harness
+sudo -u skein git clone --branch <release> https://github.com/Fractal-Lens/home-pa /opt/skein-harness
 ```
 
 ```bash
@@ -207,7 +214,7 @@ sudo -u skein /opt/skein-harness/.venv/bin/pip install --no-cache-dir -e /opt/sk
 sudo -u skein /opt/skein-harness/.venv/bin/python -c "import skein; print('ok')"
 ```
 
-**You should see:** `ok`. A warning from `pip` about a cache folder is harmless.
+**You should see:** `ok`. A warning from `pip` about a cache folder is harmless, and so is git's note about a "detached HEAD".
 
 **If not:** stop. Scroll up to the first error in the `pip install` output. A `git clone` that says "already exists and is not an empty directory" means step 6 ran twice. On a first install only, before step 8, delete the folder and start step 6 again from the `install -d` line:
 
@@ -220,7 +227,7 @@ sudo rm -r /opt/skein-harness
 **Where:** Firebase console at https://console.firebase.google.com, then the Google Cloud console.
 
 1. **Create a project.** Its **Project ID** is your `<project>`.
-2. **Authentication → Sign-in method:** turn on **Google** and save.
+2. **Authentication:** click **Get started** if it's your first visit. Then, under **Sign-in method**, turn on **Google**, pick a project support email, and save.
 3. **Project settings → General → Your apps:** add a **Web app**. From the config it shows, write down `apiKey` as `<api-key>` and `appId` as `<app-id>`.
 4. **Authentication → Settings → Authorized domains:** add `<address>`.
 5. **Google Cloud console:** pick the Firebase project in the project menu at the top. Go to APIs & Services → Credentials, and open the OAuth client named **Web client (auto created by Google Service)**. Under **Authorized redirect URIs**, add this, then save:
@@ -259,7 +266,7 @@ sudo nano /opt/skein-harness/.env
 - Paste this, then replace every placeholder:
 
 ```ini
-OPENAI_API_KEY=sk-your-key-here
+OPENAI_API_KEY=<openai-key>
 ALLOWED_EMAILS=<emails>
 ALLOWED_HOSTS=<address>
 SESSION_SECRET=<secret>
@@ -286,7 +293,11 @@ sudo ls -l /opt/skein-harness/.env
 
 **You should see:** a line starting `-rw-------` with `skein skein`.
 
-**If not:** if the count isn't `0`, open the file again and replace what's left. If the line doesn't start `-rw-------`, lock it and check again:
+**If not:** if the count isn't `0`, open the file again and replace what's left. If the line doesn't start `-rw-------` with `skein skein`, give it back to the app, lock it, and check again:
+
+```bash
+sudo chown skein:skein /opt/skein-harness/.env
+```
 
 ```bash
 sudo chmod 600 /opt/skein-harness/.env
@@ -359,12 +370,14 @@ sudo nano /etc/systemd/system/skein.service
 
 ```ini
 [Unit]
-Description=SkeinLite home PA
+Description=Home Personal Assistant
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 User=skein
+Group=skein
+UMask=0077
 WorkingDirectory=/opt/skein-harness
 ExecStart=/opt/skein-harness/.venv/bin/python app.py --host 127.0.0.1 --port 8000 --require-auth
 Restart=on-failure
@@ -373,6 +386,7 @@ Restart=on-failure
 WantedBy=multi-user.target
 ```
 
+- `UMask=0077` keeps the database files the app creates readable by the app alone.
 - Save and exit, then start it. `enable --now` also starts it after every reboot.
 
 ```bash
@@ -395,13 +409,13 @@ curl -s -o /dev/null -w '%{http_code}\n' https://<address>/
 
 **You should see:** `200`.
 
-**If not:** read the app's reason.
+**If not:** a `403` means `ALLOWED_HOSTS` doesn't match: it must be exactly `<address>`, with no `https://` and no slash. For anything else, read the app's reason.
 
 ```bash
 sudo journalctl -u skein -n 30 --no-pager
 ```
 
-The app refuses to start, and says why on a line starting `Error:`, when a required setting is missing or the model isn't on its small-model list. Fix `.env` (step 8), restart, and repeat this step's checks:
+The app refuses to start, and says why on a line starting `Error:`, when `OPENAI_API_KEY`, `ALLOWED_EMAILS` or `SESSION_SECRET` is missing, or the model isn't on its small-model list. It doesn't check the Firebase settings, so a mistake there shows up when you sign in (step 11). Fix `.env` (step 8), restart, and repeat this step's checks:
 
 ```bash
 sudo systemctl restart skein
@@ -412,7 +426,7 @@ sudo systemctl restart skein
 **Where:** your browser, then your phone.
 
 1. Open `https://<address>` and sign in with an allowed Google account.
-   **You should see:** an empty chat with your account signed in.
+   **You should see:** the chat, saying "Say hello to start chatting.", with a **Sign out** button.
 2. Send `skein: diagnostic`.
    **You should see:** the model, the cartridge version, and your session ID starting `sess_u_`. Copy the session ID into your notes. The admin commands in step 14 need it.
 3. Send `add milk to groceries`.
@@ -422,13 +436,17 @@ sudo systemctl restart skein
 5. On your phone, open `https://<address>`, choose **Add to Home Screen**, then open the new icon and sign in again.
    **You should see:** the same chat you have in the browser.
 
-**If not:** if sign-in fails in the browser, check `<address>` in Firebase's Authorized domains (step 7, item 4) and the email in `ALLOWED_EMAILS`. If it fails only from the home-screen icon, check step 7, item 5, and the `handle /__/auth/*` block in step 9.
+**If not:** if sign-in fails anywhere, check `<address>` in Firebase's Authorized domains (step 7, item 4), the redirect URI (step 7, item 5), `FIREBASE_AUTH_DOMAIN` (step 8), the `handle /__/auth/*` block (step 9), and that the account's email is in `ALLOWED_EMAILS`. If you can sign in but replies fail, check `OPENAI_API_KEY` and that billing is on for your OpenAI account.
 
 ## Step 12. Take your first backup
 
-**Where:** server terminal.
+**Where:** server terminal, in the app's folder.
 
 Do this now, so you know backups work before you need one. The same commands are the backup routine for every update.
+
+```bash
+cd /opt/skein-harness
+```
 
 ```bash
 sudo install -d -o skein -g skein -m 700 /opt/skein-backups
@@ -441,7 +459,7 @@ sudo systemctl stop skein
 ```
 
 ```bash
-sudo -u skein /opt/skein-harness/.venv/bin/python -c "import sqlite3, datetime as d; s=sqlite3.connect('file:/opt/skein-harness/pa_chat.sqlite3?mode=ro', uri=True); t=sqlite3.connect(f'/opt/skein-backups/pa_chat-{d.date.today()}.sqlite3'); s.backup(t); print(t.execute('pragma integrity_check').fetchone()[0])"
+sudo -u skein /opt/skein-harness/.venv/bin/python -c "import sqlite3, datetime as d; s=sqlite3.connect('file:/opt/skein-harness/pa_chat.sqlite3?mode=ro', uri=True); t=sqlite3.connect(f'/opt/skein-backups/pa_chat-{d.datetime.now():%Y-%m-%d-%H%M}.sqlite3'); s.backup(t); print(t.execute('pragma integrity_check').fetchone()[0]); t.close(); s.close()"
 ```
 
 **You should see:** `ok`.
@@ -470,7 +488,13 @@ sudo ls /opt/skein-backups
 sudo install -m 600 -o $USER /opt/skein-backups/<file> ~/pa_chat-backup.sqlite3
 ```
 
-- In the SSH window, use the gear menu's **Download file** with the path `pa_chat-backup.sqlite3`. Then remove the copy from your home folder.
+- Print the copy's full path. The download box needs it.
+
+```bash
+readlink -f ~/pa_chat-backup.sqlite3
+```
+
+- In the SSH window, choose **Download file** and paste that path. Then remove the copy from your home folder.
 
 ```bash
 rm ~/pa_chat-backup.sqlite3
@@ -480,18 +504,22 @@ rm ~/pa_chat-backup.sqlite3
 
 **Where:** Google Cloud console for the snapshot, then the server terminal.
 
-Never update over the running folder. You build the new release next to the old one, carry your data across, and swap, so the old release stays ready as a rollback.
+Never update over the running folder. You build the new release next to the old one, carry your data across, and swap, so the old release stays ready as a rollback. Read the release's notes on the Releases page before you start.
 
 1. **Snapshot the disk.** Compute Engine → Snapshots → Create snapshot, of your VM's boot disk. Wait until it shows Ready.
 2. **Stop the app and back up**, exactly as in step 12, from the `systemctl stop` through the `ok`. Leave the app stopped.
-3. **Get the new release** into a fresh folder:
+3. **Get the new release** into a fresh folder, working from `/opt`:
+
+```bash
+cd /opt
+```
 
 ```bash
 sudo install -d -o skein -g skein -m 755 /opt/skein-harness.new
 ```
 
 ```bash
-sudo -u skein git clone --branch <release> https://github.com/fractal-lens/skein /opt/skein-harness.new
+sudo -u skein git clone --branch <release> https://github.com/Fractal-Lens/home-pa /opt/skein-harness.new
 ```
 
 4. **Carry over your data and settings.** First list the database files. There may be one, or up to three with `-wal` and `-shm` on the end. All of them travel together.
@@ -518,19 +546,25 @@ ls -l /opt/skein-harness.new/pa_chat.sqlite3*
 
 **You should see:** the same files with the same sizes as the first listing.
 
-5. **Swap.** Use today's date in the old folder's new name, like `prev-2027-01-15`.
+5. **Swap.** Replace `<date>` with today's date, like `2027-01-15`. `mv -T` refuses to run if that folder already exists, so a second update on the same day can't land inside the first one's folder. If it refuses, add the time to the date, like `2027-01-15-1430`.
 
 ```bash
-sudo mv /opt/skein-harness /opt/skein-harness.prev-<date>
+sudo mv -T /opt/skein-harness /opt/skein-harness.prev-<date>
 ```
 
 ```bash
-sudo mv /opt/skein-harness.new /opt/skein-harness
+sudo mv -T /opt/skein-harness.new /opt/skein-harness
 ```
 
 ```bash
 sudo -u skein /opt/skein-harness/.venv/bin/pip install --no-cache-dir -e /opt/skein-harness
 ```
+
+```bash
+sudo -u skein /opt/skein-harness/.venv/bin/python -c "import skein; print('ok')"
+```
+
+**You should see:** `ok`.
 
 6. **Start and check.**
 
@@ -542,9 +576,19 @@ sudo systemctl start skein
 systemctl is-active skein
 ```
 
-**You should see:** `active`. Then run all of step 11 again. `skein: diagnostic` should show the new version, and `skein: notes` your existing lists.
+**You should see:** `active`.
 
-7. **Clean up** once step 11 passes. The backup from part 2 covers the old database copies.
+```bash
+sudo -u skein git -C /opt/skein-harness describe --tags --exact-match
+```
+
+**You should see:** `<release>`.
+
+- In the app, send `skein: diagnostic`, then `skein: notes`, then one normal message. Your lists should be intact, and the reply should come back. The cartridge version in the diagnostic changes only when a release changes the cartridge.
+
+**If not:** roll back, as below.
+
+7. **Clean up** once part 6's checks pass. The backup from part 2 covers the old database copies.
 
 ```bash
 sudo rm /opt/skein-harness.prev-<date>/pa_chat.sqlite3*
@@ -566,10 +610,10 @@ If a release changes the cartridge, it also bumps the cartridge's version. The a
 sudo systemctl stop skein
 ```
 
-2. Copy the live data into the old release, so nothing written since the update is lost. Clear the old release's database files first, so no stale `-wal` file gets mixed in. The backup from part 2 still holds them.
+2. Copy the live data into the old release, so nothing written since the update is lost. Clear the old release's database files first, so no stale `-wal` file gets mixed in. The backup from part 2 still holds them. `-f` keeps `rm` quiet if part 7 already cleared them.
 
 ```bash
-sudo rm /opt/skein-harness.prev-<date>/pa_chat.sqlite3*
+sudo rm -f /opt/skein-harness.prev-<date>/pa_chat.sqlite3*
 ```
 
 ```bash
@@ -579,24 +623,32 @@ sudo cp -a /opt/skein-harness/pa_chat.sqlite3* /opt/skein-harness.prev-<date>/
 3. Swap back.
 
 ```bash
-sudo mv /opt/skein-harness /opt/skein-harness.failed-<date>
+sudo mv -T /opt/skein-harness /opt/skein-harness.failed-<date>
 ```
 
 ```bash
-sudo mv /opt/skein-harness.prev-<date> /opt/skein-harness
+sudo mv -T /opt/skein-harness.prev-<date> /opt/skein-harness
 ```
 
 ```bash
 sudo systemctl start skein
 ```
 
-4. Run step 11 again.
+4. Run part 6's checks again.
 
-If the release notes say the release changes the database, restore the backup from part 2 instead of copying the live data, and expect to lose anything written since then.
+If the release notes say the release changes the database, the old release can't read the new data. In item 2, restore the backup from part 2 in place of the `cp`, with `<file>` the backup's name in `/opt/skein-backups`, and expect to lose anything written since the backup:
+
+```bash
+sudo install -o skein -g skein -m 600 /opt/skein-backups/<file> /opt/skein-harness.prev-<date>/pa_chat.sqlite3
+```
 
 ## Step 14. Day-to-day admin
 
-**Where:** server terminal. Each command needs a session ID from `skein: diagnostic` (step 11).
+**Where:** server terminal, in the app's folder. Each command needs a session ID from `skein: diagnostic` (step 11).
+
+```bash
+cd /opt/skein-harness
+```
 
 - **What did it cost?** Tokens and estimated spend per day for the last 7 days. Use `--days 0` for all time.
 
@@ -638,4 +690,4 @@ sudo systemctl restart skein
 
 ## Other models
 
-Today the app talks to OpenAI only. A local or other OpenAI-compatible model may work if you set `OPENAI_API_BASE` to its address and both `OPENAI_MODEL` and `MODEL_OVERRIDE` to its name. I haven't tested this. If you get it working, a pull request with a connector and a test is very welcome. See the README.
+Today the app talks to OpenAI only. A local model may work if its server speaks OpenAI's Responses API: set `OPENAI_API_BASE` to its address, both `OPENAI_MODEL` and `MODEL_OVERRIDE` to its name, and `OPENAI_API_KEY` to any placeholder if the server doesn't check keys. I haven't tested this, so if you do, open an issue and tell me how it went. To add another provider, see [CONTRIBUTING.md](CONTRIBUTING.md).
