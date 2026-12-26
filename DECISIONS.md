@@ -6,6 +6,15 @@
 > - **Allowed statuses:** `Pending` (open question, not yet decided), `Decided` (agreed, not built yet), `Achieved` (built; the work it called for has landed), `Active` (a standing rule in force, with nothing to build), `Superseded` (replaced by a later ADR, named in a status line), `Rejected` (considered and turned down).
 > - **Current status:** An ADR's current status is its latest dated status line, not the first Status line.
 > - **Read-before-change:** Always read `DECISIONS.md` before changing storage, hosting, auth, model configuration, or viewport layer behavior.
+>
+> **New here?** These shape everything else:
+> - **ADR-002:** one SQLite file on one small server.
+> - **ADR-018:** the words are kept apart from the record, so they can be erased.
+> - **ADR-021:** lists come only from the record.
+> - **ADR-029:** each finished exchange is sent as its own message, so the provider's cache can reuse it.
+> - **ADR-031:** the model asks for a change, and the code makes it.
+> - **ADR-033:** small models only, and never more than two.
+> - **ADR-036:** outside connectors are welcome, and the core stays closed.
 
 ---
 
