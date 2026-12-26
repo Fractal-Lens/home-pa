@@ -2,6 +2,8 @@
 
 Thanks for looking. Here's what I'm after and how to send it, so your time isn't wasted.
 
+New to the code? The [front page](README.md) has the picture, and [AGENTS.md](AGENTS.md) has the map and the rules that must hold, for you and your coding agent.
+
 ## What I'd love
 
 - **Model connectors.** Other providers and local models, behind the `NarratorSeat` interface in `skein/engine.py`.
