@@ -77,7 +77,7 @@ Follow **[LAUNCH_GUIDE.md](LAUNCH_GUIDE.md)**. It's the setup my household runs:
 
 - **The same well-ordered prompt every turn.** It's built in five layers. The stable part (rules, persona, the person and the part of the day) changes only through logged events, and finished turns are only ever added to, never rewritten, so the provider can cache both. Lately, 82 to 88% of the input comes from cache.
 - **An append-only ledger.** Every turn is written to a hash-chained SQLite record. History and lists are rebuilt from it, so what the app knows is exactly what happened.
-- **Small and plain.** The core is the Python standard library plus `tzdata`. No database server, no web framework, no other runtime packages.
+- **Small and plain.** The core is the Python standard library plus `tzdata`. No database server, no web framework, no other runtime packages. The web server is Python's own `ThreadingHTTPServer`, on purpose: it sits behind Caddy and serves one household.
 - **Promises with tests.** Every guarantee is listed in [PROMISES.md](PROMISES.md) with the test that guards it. Every design decision, including the ones I reversed, is in [DECISIONS.md](DECISIONS.md).
 - **Small models only.** It refuses to start on a model that isn't on its small-model list, unless you name one on purpose.
 
@@ -170,6 +170,12 @@ python forget.py --db pa_chat.sqlite3 --session <session-id> --find "some phrase
 
 That finds the turn. Run it again with `--turn <n>` in place of `--find` to see what forgetting it would change, then add `--yes` to erase it. Erased text replays as `[removed]`, and the hash chain stays whole. It refuses a turn whose forgetting would bring back something you removed, and tells you which turn to forget first.
 
+```bash
+python export_codebase.py --output CODEBASE_SNAPSHOT.md
+```
+
+That writes the whole repo into one Markdown file, for an AI model to review. It stops if it finds something that looks like a key.
+
 ### Home-screen sign-in
 
 Opened from a phone's home screen, Google sign-in uses a redirect instead of a pop-up. On your own address, that needs three things, and the launch guide's steps 7, 8 and 9 set them up:
@@ -217,6 +223,7 @@ None of these are built yet. If any of them sound like your kind of project, ope
 
 - **One reply at a time for the whole household.** If two people send a message at the same moment, the second waits for the first reply. Per-person queues are planned.
 - **Sign-in problems aren't explained well yet.** If the server can't reach Google, the page says your sign-in is invalid or expired. If an account isn't allowed in, the page doesn't say which account it was. Reload the page to try again, and check that `ALLOWED_EMAILS` has the account's exact address.
+- **The red "nothing was saved" line goes by the reply's wording,** so it can miss an unusual claim. Trust the receipt: if there isn't one, nothing was saved.
 - **Relative days in a note go stale.** A note that says "dentist tomorrow" still says tomorrow next week, because the assistant isn't told when it was saved. Put the date in the note.
 - **Three checks for cartridge authors aren't finished.** The core doesn't yet refuse a region gated in layer P3, and unlocking one stops the next turn. The check that keeps a gated region's text out of the persona layer can miss text with `&`, `<` or `>`, and can wrongly refuse a very short region. And renaming a time band in a cartridge upgrade makes `skein: diagnostic` fail for each person until they send a message. The bundled cartridge has no gated regions and renames nothing, so this only matters if you write your own.
 
@@ -225,5 +232,7 @@ None of these are built yet. If any of them sound like your kind of project, ope
 Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
 
 Contributions are welcome under a short [contributor license agreement](CLA.md): you keep your copyright. Start with [CONTRIBUTING.md](CONTRIBUTING.md). To report a security problem, see [SECURITY.md](SECURITY.md).
+
+Weather data comes from [Open-Meteo](https://open-meteo.com/) (CC BY 4.0), whose free service is for non-commercial use. Headlines come from Google News, whose terms allow personal use. To run this for a business, swap in other sources.
 
 Designed and specified by Fractal-Lens. The code was drafted by AI coding models under my direction, test-first, and every change was reviewed before it merged.

@@ -93,6 +93,7 @@
 - **Date:** 2026-11-23
 - **Status:** `Pending`
 - **Summary:** Create `deploy/` assets for the `e2-micro` VM: Caddy HTTPS reverse proxy configuration, `systemd` service unit running `app.py --require-auth` on `127.0.0.1:8000`, 1 GB swap setup, and a nightly backup script using SQLite's online backup API (`sqlite3.Connection.backup()`) that runs `verify_chain` on the backup before uploading to Cloud Storage.
+- **Status update (2026-12-25):** The server part is done. It has run since late November 2026 on one small VM, with Caddy, systemd and sign-in. Backups are made by hand before each update; the nightly ones aren't built yet.
 
 ---
 
@@ -288,6 +289,7 @@
 - **Consequence:** SkeinLite can't promise that a reply tells only what was committed: the model decides which writes to propose, and until the receipts land its prose can claim a change the ledger doesn't hold. This is the main reason SkeinLite is a practice deployment, not a proof of the full design.
 - **Status update (2026-12-05):** Under ADR-033, a parser seat may carry writes later; until one is built, this write path stands.
 - **Status (2026-12-08, P45):** Receipts landed on the server: after each turn the harness reports what actually committed, computed from the ledger and sent in its own `receipts` field beside the reply, never inside model text; a reply that claims a change with nothing committed gets a harness-owned heads-up line. Showing them on the page comes next (P46).
+- **Status update (2026-12-25):** The page shows them too (P46).
 
 ---
 
@@ -309,6 +311,7 @@
 - **Decision:** SkeinLite may run at most two model seats, the Narrator and a Parser; any further seat needs its own ADR. Only small or local models are used. Each turn runs one pass. The only model call outside a turn is `btw`: it runs after a commit, is read-only, has a daily cap, and its handoff is recorded in the ledger and removable by forget. The Parser comes after the household board (ADR-034), and the yes that posts to the board stays code-owned. Model rules: the code default becomes `gpt-6-luna`; startup refuses a model that isn't on a small-model list unless the operator overrides it in `.env`; there is no per-household model setting. The model rules are built as their own change, which adds ADR-004's status line and corrects the tests that pin the old default in their own commit.
 - **Consequence:** SkeinLite now means small models and bounded passes, not one seat. Cost and latency stay bounded while the build gains a judging seat later. No code changes until the model rules and the parser are built.
 - **Status (2026-12-08):** `Decided`; "one pass per turn" settled: one pass means at most one Parser call, when that seat exists, then harness code and tools, then one Narrator reply, whose bounded tool rounds (ADR-027) are part of that one reply. A turn answered by harness-owned words alone (a gate reply or a command) makes no model call.
+- **Status update (2026-12-25):** The small-model rule is built (P44). There's no Parser yet.
 
 ---
 
@@ -336,6 +339,7 @@
 - **Context:** Going public, the maintainer wants outside help with other model providers, local models included, and with other storage, without opening the core that keeps the app's guarantees. ADR-001 and ADR-024 rule out other databases, ORMs and speed-only storage for SkeinLite; read alone, they would turn away any storage contribution.
 - **Decision:** A pull request that adds a model connector (a new `NarratorSeat`, in `connectors/models/`) or a store (a new `LedgerStore`, in `connectors/stores/`) is welcome without asking first, if it passes the contract tests in `tests/contracts/` and keeps every promise in PROMISES.md. A connector may bring its own packages. The core in `skein/` takes no outside changes and stays the standard library plus `tzdata`. ADR-001 and ADR-024 still bind the core and the app as shipped: SQLite stays the reference store, and another store is something an operator opts into, never the default. CODEOWNERS and a check on pull requests hold the line around `skein/`.
 - **Consequence:** CONTRIBUTING.md states these rules for contributors. The contract tests are the gate, so they must exist before the public release, and the store tests also cover the methods the app and `forget.py` call that `LedgerStore` doesn't list (`list_sessions`, `close`, `remove_raw`, `checkpoint_truncate`). `app.py` and `chat.py` build the OpenAI seat and the SQLite store directly, so the setting that picks a connector comes with the first one that passes. A connector that would weaken a promise fails its contract tests and is turned down, however useful it is.
+- **Status update (2026-12-25):** The contract tests (P50) and the checks on pull requests are in place. No connector has come in yet, so there's no setting to pick one.
 
 ---
 

@@ -2,6 +2,21 @@
 
 Every behavioral promise in SkeinLite is guarded by a real automated test in [`tests/`](tests/), most of them in [`tests/test_promises.py`](tests/test_promises.py).
 
+**At a glance**
+
+- **What's saved is what happened.** Turns save whole or not at all, lists come from the ledger, and receipts come from what was saved: P1, P6, P9, P10, P25, P26, P45, P46.
+- **Each person's chat is their own.** Only allowed accounts get in, and nobody sees another person's chat or lists: P2, P5, P15, P34, P35, P36.
+- **The prompt stays steady,** so the provider can cache it: P11, P29, P30, P31, P39.
+- **Every model call has a limit,** and its cost is on record: P12, P16, P23, P28, P37, P38, P40, P41.
+- **Errors are honest, and a resend never runs a turn twice:** P7, P8, P21, P24, P33, P42.
+- **Erased means erased:** P27, P43.
+- **Nothing changes behind your back.** A new cartridge, core or model needs a version, a log entry or your say-so: P3, P4, P14, P32, P44, P48.
+- **The time is right,** daylight saving included: P13, P17.
+- **Outside text stays data, and private details stay out:** P18, P47, P49.
+- **The license, the page and the connectors:** P19, P20, P50.
+
+P22 is retired.
+
 | ID | Promise | Guarding Test(s) |
 | --- | --- | --- |
 | P1 | A failed model call never becomes a saved reply or mutates notes/ledger | `test_p01_failed_model_call_never_becomes_saved_reply` |
