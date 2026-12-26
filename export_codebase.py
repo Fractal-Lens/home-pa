@@ -1,11 +1,11 @@
-"""Bundle the skein-harness codebase into CODEBASE_SNAPSHOT.md for external code review.
+"""Writes the whole repo into one Markdown file, for a person or an AI model to review.
 
 Run with:
-    py export_codebase.py
+    python export_codebase.py
 
-Records a Git provenance header (commit, branch, working-tree cleanliness, and
-UTC export time) at the top of the snapshot. Excludes secrets (.env and .env.*,
-but not the .env.example template), databases (*.sqlite3, *.db), virtualenvs,
+The file is CODEBASE_SNAPSHOT.md. It starts with where it came from in Git (commit, branch,
+whether anything was uncommitted, and the UTC export time). It leaves out secrets (.env and
+.env.*, but not the .env.example template), databases (*.sqlite3, *.db), virtualenvs,
 caches, build outputs, binary files, and the snapshot file itself.
 """
 

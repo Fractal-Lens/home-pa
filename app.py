@@ -1,11 +1,11 @@
-"""Minimal web chat server for the Skein harness.
+"""The web app: it serves the page, checks who's asking, and hands each message to the harness.
 
-Run locally with:
-    py app.py
+Run it on your own computer with:
+    python app.py
 
 Opens at http://localhost:8000 and runs `SkeinEngine`,
 `cartridges/pa_v1/blueprint.xml`, `adapters/openai_seat.py`, and
-the `pa_chat.sqlite3` ledger database (`py chat.py` defaults to `pa_dev.sqlite3`).
+the `pa_chat.sqlite3` ledger database (`python chat.py` defaults to `pa_dev.sqlite3`).
 
 Security controls (Promise P5):
 - Enforces allowed `Host` headers (loopback by default + `ALLOWED_HOSTS` config).

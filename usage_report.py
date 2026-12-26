@@ -1,4 +1,4 @@
-"""Daily token usage and estimated cost report from Skein's SQLite ledger.
+"""Shows the tokens used and the estimated cost for each day, from the ledger.
 
 Usage:
     python usage_report.py --db pa_chat.sqlite3 --session sess_local_pa_default

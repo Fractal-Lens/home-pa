@@ -1,8 +1,8 @@
-"""Minimal terminal prompt-and-reply runner for the Skein harness.
+"""The terminal chat: type a message, get a reply.
 
 Run with:
-    py chat.py
-    py chat.py --debug   (shows per-turn band, frozen hash, and token/cache stats)
+    python chat.py
+    python chat.py --debug   (shows per-turn band, frozen hash, and token/cache stats)
 
 Expects `OPENAI_API_KEY` in a local `.env` file or the environment (and
 optionally `OPENAI_MODEL`, defaulting to `gpt-6-luna`, and

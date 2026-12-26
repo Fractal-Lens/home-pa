@@ -1,4 +1,4 @@
-"""CLI for finding and removing conversation text from Skein's content-addressed raw_pile.
+"""Erases what was said in a past turn, without breaking the record.
 
 Usage:
     python forget.py --db pa_chat.sqlite3 --session sess_local_pa_default --find "coffee"
