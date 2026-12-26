@@ -8,6 +8,48 @@ Everyone in the house signs in with Google and gets their own chat. It keeps you
 
 My household has used it since late November 2026, on one small cloud server. It's young software, built test-first: every promise it makes has a test that can fail. Licensed under Apache-2.0.
 
+<p><img src="web/sample-chat.png" width="560" alt="A sample chat. Under the first reply, two grey lines say what was saved. The second reply says it crossed eggs off the list, and a red line under it says nothing was actually saved."></p>
+
+*A sample chat, with scripted replies. The small lines are receipts, written by the app and not the model. The grey ones say what was saved. The red one shows up when a reply sounds like a change and nothing was saved.*
+
+## What happens to one message
+
+The yellow box is the model. Everything else is plain Python.
+
+```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 300, "rankSpacing": 26, "nodeSpacing": 26}}}%%
+flowchart TD
+    you(["You: add oat milk to groceries"])
+    check["<b>Check it</b><br/>Is this person allowed in?<br/>Is the text clean?"]
+    replay["<b>Replay the ledger</b><br/>It gives the chat so far,<br/>and the lists"]
+    build["<b>Build the prompt</b><br/>Five layers. Stop if a fixed one<br/>changed for no logged reason"]
+    model["<b>Ask the model</b><br/>It writes a reply,<br/>and can ask for tools"]
+    tools["<b>Run the tools</b><br/>Lists, weather,<br/>headlines, dates"]
+    save["<b>Save the turn</b><br/>All of it at once,<br/>or none of it"]
+    reply(["The reply, with its receipt<br/>Saved to groceries: oat milk"])
+    you --> check --> replay --> build --> model --> save --> reply
+    model <--> tools
+    classDef model fill:#ffd866,stroke:#8a6d00,color:#1f1e1c
+    class model model
+```
+
+The [`skein/`](skein/) page goes through it step by step, with the file that does each one.
+
+## Where to look
+
+| Click | What you'll find |
+| --- | --- |
+| [`skein/`](skein/) | **The harness.** It keeps the record, builds every prompt and checks every change. |
+| [`cartridges/`](cartridges/) | **The assistant's character,** in one short file: persona, rules, tools and times of day. |
+| [`adapters/`](adapters/) | **The plugs to the outside:** OpenAI and Google sign-in. |
+| [`app.py`](app.py), [`web/`](web/) | **The web server and the page** people chat on. [`chat.py`](chat.py) is a chat in the terminal. |
+| [`tests/`](tests/) | **More than 300 tests.** They need no key and no network. |
+| [PROMISES.md](PROMISES.md) | **What it guarantees,** each with the test that guards it. |
+| [DECISIONS.md](DECISIONS.md) | **Why it's built this way,** including what I tried and dropped. |
+| [AGENTS.md](AGENTS.md) | **Pointing a review bot at this?** That page is for it: the map, the rules that must hold, and the odd-looking things that are on purpose. |
+
+Each of those folders opens with a short page of its own. [Words this repo uses](#words-this-repo-uses) explains the names.
+
 ## Why I built it
 
 I wanted to see what happens when the harness, not the model, holds the state.
