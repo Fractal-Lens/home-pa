@@ -1,4 +1,4 @@
-"""Pluggable authentication interface, identity model, session derivation, and token cache.
+"""What any sign-in service must provide, and how a person's private session ID is made.
 
 Implements ADR-019 (Promise P35):
 - `AuthProvider`: minimal plug-in interface (`verify(token) -> Identity`, raises on failure).

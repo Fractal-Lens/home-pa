@@ -1,4 +1,4 @@
-"""Firebase 'Sign in with Google' authentication and config-driven household allow-list.
+"""Google sign-in through Firebase, and the list of who's allowed in.
 
 All allowed accounts and Firebase settings are loaded strictly from configuration
 (environment / `.env` / Secret Manager)—never hardcoded in source code:
