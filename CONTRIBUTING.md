@@ -22,6 +22,7 @@ Thanks for looking. Here's what I'm after and how to send it, so your time isn't
 ## What I won't take
 
 - **Changes to the core in `skein/`.** The app's guarantees rest on it. It stays the Python standard library plus `tzdata`, and every change to it starts with a decision record and a failing test. If you think the core has a bug, open an issue, and I'll fix it that way.
+- **Changes to `.github/` or `tests/private_names.py`.** The checks on pull requests live there. If one is wrong, open an issue.
 - **Features the decisions already turned down.** Read [DECISIONS.md](DECISIONS.md) first, the rejected ones included. Calendar scheduling and reminders are out (ADR-003). So are other databases, ORMs and speed-only cache tables inside the core (ADR-001, ADR-024). A store connector outside the core is different, and welcome.
 
 ## How to send a change
@@ -36,7 +37,8 @@ Thanks for looking. Here's what I'm after and how to send it, so your time isn't
    ```
 
 4. Use made-up names in examples and test data: person1, person2, place1, and addresses at `example.com`. Never use real people, places, addresses or chat text.
-5. Open the pull request. On your first one, a bot asks you to sign the [CLA](CLA.md) by posting one comment.
+5. Open the pull request, and tick the box in its description that signs the [CLA](CLA.md). If someone else wrote part of it, say so there, with its source and license.
+6. The checks run by themselves. On your first pull request they may wait until I start them. One stays red until the CLA box is ticked, and while anything I won't take changes.
 
 ## The CLA, in short
 

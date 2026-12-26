@@ -4,11 +4,11 @@ Thanks for wanting to contribute to Skein. Before I can merge your first pull re
 
 **You keep the copyright in your contribution.** You give me a license to use it.
 
-**How to sign:** on your first pull request, a bot asks you to post one comment:
+**How to sign:** tick this box in the description of your pull request. The template puts it there.
 
-> I have read the CLA Document and I hereby sign the CLA
+> - [ ] I have read the CLA Document and I hereby sign the CLA
 
-That's it. Your signature covers that pull request and every contribution after it.
+That's it. Your signature covers that pull request and every contribution after it. Tick the box each time anyway. Each pull request then carries its own signature, and nobody has to keep a list.
 
 ---
 
