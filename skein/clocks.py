@@ -1,4 +1,4 @@
-"""Chronos & Morpheus clocks for Skein.
+"""Works out which part of the day it is.
 
 Two clocks, and a band outside the current time never loads:
 - Chronos: hard UTC timestamps supplied by the harness on ledger entries.

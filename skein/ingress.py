@@ -1,7 +1,8 @@
-"""Ingress trust boundary for Skein.
+"""Checks every message before it can reach the model or the ledger.
 
 Normalizes whitespace and line endings, rejects illegal characters or oversize
 UTF-8 payloads, and passes markup / template tokens through unmodified as data.
+It also cleans control characters and stray reply tags out of the model's replies.
 """
 
 from __future__ import annotations

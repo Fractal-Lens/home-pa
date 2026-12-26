@@ -1,4 +1,4 @@
-"""P0-P4 Viewport assembly, and the tripwire that guards the frozen layers.
+"""Builds the whole prompt for one turn, and stops the turn if a frozen layer changed unlogged.
 
 - Fixed layer order: P0 (Kernel), P1 (Cartridge core), P2 (User), P3 (Session), P4 (Moving half)
 - Frozen half = P0-P3 (byte-stable between authorized ledger events)

@@ -1,4 +1,4 @@
-"""Local `skein:` command router and built-in commands (`diagnostic`, `tools`, `command`, `notes`).
+"""The `skein:` commands, such as `skein: notes`. They never call the model.
 
 Intercepts case-insensitive `skein:` commands (with optional whitespace after the colon,
 e.g. `skein: diagnostic`, `SKEIN: diagnostic`, `Skein:help`) before any model call or

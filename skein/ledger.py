@@ -1,6 +1,6 @@
-"""The event ledger (append-only and hash-chained) and deterministic replay.
+"""The record: every turn and every change, saved in order and never edited.
 
-State is the ledger replayed:
+What the app knows is this ledger, replayed. It's append-only and hash-chained:
 - Storage is SQLite (`SQLiteLedger` with append-only triggers); the `LedgerStore`
   protocol remains as the storage seam if the backend ever changes.
 - Records explicit `hash_recipe` metadata (`canon`, `ledger`, `spec`) on entries so

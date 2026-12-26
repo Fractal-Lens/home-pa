@@ -1,4 +1,8 @@
-"""Built-in local tools plus Open-Meteo weather and Google News RSS for Skein."""
+"""What the assistant can do: lists, weather, headlines, time and dates.
+
+The model asks for a tool, and the harness runs it here. Weather comes from Open-Meteo
+and headlines from Google News RSS. The rest runs locally.
+"""
 
 from skein.tools.calendar_tool import (
     date_info,

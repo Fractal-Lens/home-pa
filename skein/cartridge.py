@@ -1,4 +1,4 @@
-"""Cartridge Blueprint loader and structural validator.
+"""Loads a cartridge, the one file that makes this harness a particular assistant.
 
 One harness runs many cartridges, so each one is checked: it cannot touch P0
 (layer rule 4), and its gated content never appears in P1 (layer rule 5).

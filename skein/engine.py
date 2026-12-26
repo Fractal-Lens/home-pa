@@ -1,13 +1,13 @@
-"""Skein turn engine — stateful prompt-and-reply harness.
+"""Runs one turn, from a person's message to the saved reply.
 
-Handles one clean loop per turn:
-1. Ingress trust boundary (normalize / reject without advancing ledger)
-2. Replay the event ledger -> SessionState (stateful history + milestones)
-3. Resolve Chronos & Morpheus time band (logging authorized `scene_change` on shifts)
-4. Assemble canonical P0-P4 viewport (frozen P0-P3 + moving P4 with history & input)
-5. Run the tripwire before any model call or reply
-6. Call NarratorSeat (or authored fallback line when offline)
-7. Append `turn_committed` with prompt, reply, and layer fingerprints to ledger
+The seven steps of `run_turn`:
+1. Check the message. A bad one is turned away, and the ledger doesn't move.
+2. Replay the event ledger -> SessionState (the history, the lists and the milestones).
+3. Find the Chronos & Morpheus time band, logging a `scene_change` if it shifted.
+4. Build the P0-P4 viewport: the frozen P0-P3, then P4 with the history and the message.
+5. Run the tripwire, before any model call or reply.
+6. Call the NarratorSeat, or use the cartridge's own fallback line when there isn't one.
+7. Save the turn at once: the message, the reply and each layer's fingerprint.
 """
 
 from __future__ import annotations

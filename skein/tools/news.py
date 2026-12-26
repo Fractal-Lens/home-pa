@@ -1,4 +1,4 @@
-"""Keyless Google News RSS headlines tool (pure Python stdlib).
+"""Fetches headlines from Google News RSS. It needs no key.
 
 Fetches current top US headlines or topic search headlines from Google News RSS
 using stdlib `urllib.request` and `xml.etree.ElementTree`, capping download size

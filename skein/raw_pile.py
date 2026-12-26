@@ -1,4 +1,4 @@
-"""Content-addressed raw text pile for removable payloads with an unbroken ledger chain.
+"""Keeps the words themselves apart from the ledger, so they can be erased.
 
 Implements ADR-018 (Promise P27):
 - Large/sensitive user text (`turn_committed` `player_input`/`emission`, and

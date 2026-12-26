@@ -1,4 +1,4 @@
-"""Extensible local tool registry for Skein (stdlib + required `tzdata` for world time)."""
+"""The tools the model may ask for, and how each one is called."""
 
 from __future__ import annotations
 

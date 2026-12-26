@@ -1,4 +1,4 @@
-"""House XML parsing, canonical byte serialization, and labelled region hashing.
+"""Writes XML in one strict way, so the same content always gives the same bytes.
 
 One house XML format across all five layers (layer rule 8), and fingerprints that
 name the method used. The layer rules are listed at the top of skein/viewport.py.

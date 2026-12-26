@@ -1,7 +1,7 @@
-"""Version constants and shared exception taxonomy for Skein.
+"""The two kinds of error, and the version constants.
 
-Separates recoverable bad-input rejections (`SkeinInputError`) from
-unrecoverable state/hash/invariant violations (`SkeinIntegrityError`).
+`SkeinInputError` is bad input: turn it away and carry on. `SkeinIntegrityError` means
+the record, a hash or a rule is broken: stop at once.
 """
 
 from __future__ import annotations
