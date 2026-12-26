@@ -1,4 +1,4 @@
-"""P47d-P47g: a reply never shows a damaged or leftover wrapper tag (F55, F37).
+"""P47d-P47g: a reply never shows a damaged or leftover wrapper tag.
 
 The model sometimes damages the tag that wraps its reply ("<emissionHello</emission>")
 or leaves half of it behind. Saved replies feed the next turn's history, so one bad
@@ -27,7 +27,7 @@ CONTINUE_LINE = '(I stopped there — say "continue" for more.)'
 SESSION = "sess_p47_stray_tags_0123456789"
 
 DAMAGED = [
-    # F55: the opening tag has lost its ">" (the PM's photo, 2026-12-23).
+    # The opening tag has lost its ">" (seen in a real reply, 2026-12-23).
     (
         "<emissionTotally fair. We can keep it casual and concise.</emission>",
         "Totally fair. We can keep it casual and concise.",
@@ -44,7 +44,7 @@ DAMAGED = [
     ("<emission>Hello.</emission", "Hello."),
     ("<emission>Hello.", "Hello."),
     ("Hello.</emission>", "Hello."),
-    # F37: a stray </em>.
+    # A stray </em>.
     ("<emission>Hello there.</em></emission>", "Hello there."),
     ("<em>Hello there.</em></emission>", "Hello there."),
     ("Hello there. </em>", "Hello there."),

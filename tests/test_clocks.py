@@ -1,6 +1,6 @@
 """Locked tests for skein.clocks — Chronos & Morpheus time-band resolution.
 
-Covers Skein 2.1 Step 3 (two clocks; bands outside current time never load).
+Covers the two clocks; bands outside the current time never load.
 """
 
 from datetime import datetime, timezone

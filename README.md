@@ -52,6 +52,14 @@ Put your key in place of `<your-openai-key>` first. That opens a chat in your te
 
 For the web version, run `python app.py` and open http://127.0.0.1:8000. On your own computer, sign-in is off, it runs as a single user, and it keeps its history in `pa_chat.sqlite3`.
 
+**To use another OpenAI model,** put its exact name in both `OPENAI_MODEL` and `MODEL_OVERRIDE` in `.env`. The app refuses to start on a model that isn't on its small-model list unless you do.
+
+**No key yet?** After the first two lines, run the tests instead. They need no key and call no model:
+
+```bash
+pip install -e ".[dev]" && python -m pytest -q
+```
+
 ## Put it online for your household
 
 Follow **[LAUNCH_GUIDE.md](LAUNCH_GUIDE.md)**. It's the setup my household runs: one small Linux server, Caddy for HTTPS, Google sign-in through Firebase, and a list of the email addresses allowed in. Every step tells you what to paste and what you should see.
@@ -72,7 +80,31 @@ Follow **[LAUNCH_GUIDE.md](LAUNCH_GUIDE.md)**. It's the setup my household runs:
 - **Small and plain.** The core is the Python standard library plus `tzdata`. No database server, no web framework, no other runtime packages.
 - **Promises with tests.** Every guarantee is listed in [PROMISES.md](PROMISES.md) with the test that guards it. Every design decision, including the ones I reversed, is in [DECISIONS.md](DECISIONS.md).
 - **Small models only.** It refuses to start on a model that isn't on its small-model list, unless you name one on purpose.
-- **Design notes stay internal.** Comments in the code cite my design notes by number ("Claim 3", "Rule 2" and so on). Those notes aren't published. The code, the tests, PROMISES.md and DECISIONS.md are the public record.
+
+### Words this repo uses
+
+The code has a few names of its own. This is what they mean.
+
+| Word | What it means |
+| --- | --- |
+| **Harness** | The code in `skein/`. It keeps the record, builds every prompt and checks every change. |
+| **App** | Everything around the harness: `app.py` (the web server), `chat.py` (the terminal chat), `adapters/` (OpenAI and Google sign-in), `web/` (the page) and the cartridge. |
+| **Cartridge** | The one file that makes the harness this assistant: its persona, rules, tool list and times of day. It's `cartridges/pa_v1/blueprint.xml`. |
+| **Seat** | A place where a model plugs in. This app has one, the **Narrator**, which writes the replies. |
+| **Viewport** | The whole prompt for one turn, built fresh each time in five layers, P0 to P4: the harness's safety rules, the cartridge's persona and rules, the person, the part of the day, and last the conversation with the new message. |
+| **Layer rules** | Eight rules every viewport follows. They're listed at the top of `skein/viewport.py`, and the code cites them by number. |
+| **Frozen half, moving half** | P0 to P3, which stay the same to the byte until a logged event changes them, and P4, which grows with every turn. |
+| **Tripwire** | The check that stops a turn if the frozen half changed without a logged event. |
+| **Gated region** | A piece of a cartridge that stays out of the prompt until a logged event, a **milestone**, unlocks it. |
+| **Time band** | A part of the day with its own tone. In the code, `Chronos` is the UTC clock and `Morpheus` is the schedule of bands. |
+| **Ledger** | The append-only record in SQLite. Each entry carries the hash of the one before it. |
+| **Raw pile** | The table that holds the words themselves, apart from the ledger, so that they can be erased without breaking the record. |
+| **Receipt** | The line under a reply that says what was saved. The harness writes it from the ledger. |
+| **Emission** | The part of the model's answer that's meant for you. The model puts it inside `<emission>` tags. |
+| **House XML** | The one strict way this code writes XML, so that the same content always gives the same bytes and the same fingerprint. |
+| **P1 to P50** | The promises in PROMISES.md. (The layers P0 to P4 share the letter. "Layer" or "viewport" nearby means the layer.) |
+| **ADR-001 and up** | The decisions in DECISIONS.md. |
+| **Locked test** | A test that guards a promise. It's never edited just to make new code pass. |
 
 ## Bring your own model or storage
 
@@ -150,7 +182,7 @@ Opened from a phone's home screen, Google sign-in uses a redirect instead of a p
 
 ## Under the hood: a testbed for Skein
 
-Home Personal Assistant is the first app built on **SkeinLite**, the light edition of **Skein Harness**. SkeinLite keeps the rules tight: at most two model seats, small or local models only, and one pass per turn. An app plugs in as a **cartridge**, a single file holding its persona, rules and tool list, and the harness checks that file's fingerprint every time it starts.
+Home Personal Assistant is the first app built on **SkeinLite**, the light edition of **SkeinCore**, the full version, which isn't public. SkeinLite keeps the rules tight: at most two model seats, small or local models only, and one pass per turn. An app plugs in as a **cartridge**, a single file holding its persona, rules and tool list, and the harness checks that file's fingerprint every time it starts.
 
 A household is a great proving ground. People come back every day, they notice when the assistant forgets or makes something up, and privacy between them matters. Memory, saving, time, who's talking: the harness has to get every one of those right, not the model. That's what Skein is built to show.
 

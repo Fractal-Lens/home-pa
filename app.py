@@ -1,4 +1,4 @@
-"""Minimal web chat server for the Skein flat PA harness.
+"""Minimal web chat server for the Skein harness.
 
 Run locally with:
     py app.py
@@ -738,7 +738,7 @@ def create_server(
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Skein flat PA local web chat")
+    parser = argparse.ArgumentParser(description="Skein local web chat")
     parser.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=8000, help="Bind port (default: 8000)")
     parser.add_argument(

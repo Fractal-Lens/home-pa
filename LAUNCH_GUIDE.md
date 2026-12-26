@@ -45,7 +45,7 @@ Wherever you see one of these in angle brackets, replace it, brackets included. 
 | `<ip>` | The server's external IP address, like `203.0.113.7` | Step 1 |
 | `<address>` | The app's web address, like `203-0-113-7.sslip.io` or `pa.example.com` | Step 2 |
 | `<openai-key>` | Your OpenAI API key, starting `sk-` | What you need |
-| `<release>` | The release to install, like `v0.1.18c1`: the newest one on the repo's Releases page | Step 6 |
+| `<release>` | The release to install, like `v0.2.0`: the newest one on the repo's Releases page | Step 6 |
 | `<project>` | Your Firebase project ID | Step 7 |
 | `<api-key>` and `<app-id>` | Your Firebase web app's API key and App ID | Step 7 |
 | `<secret>` | A long random secret for `SESSION_SECRET` | Step 8 |

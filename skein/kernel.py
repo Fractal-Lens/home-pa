@@ -1,6 +1,6 @@
-"""Harness-owned P0 Kernel builder (Viewport Layers Rule 4).
+"""Harness-owned P0 Kernel builder (layer rule 4).
 
-Rule 4: Safety rules live in P0. A cartridge adds meaning in P1 and has no way
+Safety rules live in P0. A cartridge adds meaning in P1 and has no way
 to edit P0. P0 is byte-identical for every cartridge run on one harness build.
 """
 

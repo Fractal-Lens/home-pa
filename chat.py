@@ -1,4 +1,4 @@
-"""Minimal terminal prompt-and-reply runner for the Skein flat PA harness.
+"""Minimal terminal prompt-and-reply runner for the Skein harness.
 
 Run with:
     py chat.py
@@ -53,7 +53,7 @@ def format_receipt_lines(receipts: Sequence[str]) -> str:
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Skein flat PA terminal chat")
+    parser = argparse.ArgumentParser(description="Skein terminal chat")
     parser.add_argument(
         "--model",
         default=None,

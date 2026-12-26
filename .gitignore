@@ -30,11 +30,9 @@ dist/
 build/
 *.zip
 
-# Internal papers stay out of the repo
+# Papers and notes that aren't part of the code
 *.pdf
 *White_Paper*
-
-# The maintainer's private lists for the history rewrite never belong here
 scrub-list*
 swap-list*
 

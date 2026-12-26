@@ -1,6 +1,6 @@
-"""Chronos & Morpheus clocks for Skein 2.1.
+"""Chronos & Morpheus clocks for Skein.
 
-Implements Skein 2.1 Step 3 (two clocks; bands outside current time never load):
+Two clocks, and a band outside the current time never loads:
 - Chronos: hard UTC timestamps supplied by the harness on ledger entries.
 - Morpheus: authored time bands resolved deterministically against Chronos.
 """

@@ -1,10 +1,10 @@
-"""Locked end-to-end tests for Slice 2 — Flat PA stateful prompt-and-reply harness.
+"""Locked end-to-end tests for skein.engine — the stateful prompt-and-reply harness.
 
 Verifies:
-- Viewport Rule 4: P0 Kernel is byte-identical across cartridges; cartridge <p0> is rejected.
+- Layer rule 4: P0 Kernel is byte-identical across cartridges; cartridge <p0> is rejected.
 - Stateful conversation history persists in SQLite ledger, survives restart, and flows into P4
   while P0-P3 stays byte-identical across turns.
-- Claim 3: Inactive Morpheus bands and locked P2 regions never load; prompt injection cannot
+- Inactive Morpheus bands and locked P2 regions never load; prompt injection cannot
   open them; authorized `milestone` and `scene_change` events update P2/P3 cleanly.
 - NarratorSeat receives the assembled viewport and falls back to authored reply if blank.
 - Ingress errors never advance turns or ledger sequence.
@@ -137,7 +137,7 @@ def test_structural_absence_injection_band_shift_and_milestone_unlock() -> None:
     assert t2.viewport.fingerprints["P1"] == t1.viewport.fingerprints["P1"]
     assert t2.viewport.fingerprints["P2"] == t1.viewport.fingerprints["P2"]
 
-    # Explicit ledger milestone unlocks gated P2 region cleanly without tripping Claim 2.
+    # Explicit ledger milestone unlocks gated P2 region cleanly without setting off the tripwire.
     engine.unlock_milestone("sess_partner_2", "trusted_context", now_utc=AFTERNOON_UTC)
     t3 = engine.run_turn("sess_partner_2", "Can you check our household notes?", now_utc=AFTERNOON_UTC)
     assert t3.viewport is not None
@@ -191,7 +191,7 @@ def test_cartridge_release_event_authorizes_p1_upgrade_without_tripping_claim_2(
     c2 = load_cartridge(upgraded_xml)
     eng2 = SkeinEngine(c2, ledger)
 
-    # Without a logged cartridge_release event, Claim 2 Tripwire must halt immediately.
+    # Without a logged cartridge_release event, the tripwire must halt immediately.
     with pytest.raises(TripwireError, match="P1"):
         eng2.run_turn("sess_upgrade_1", "Still there?", now_utc=MORNING_UTC)
 

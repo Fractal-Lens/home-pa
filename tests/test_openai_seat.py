@@ -1,7 +1,7 @@
 """Locked unit tests for adapters.openai_seat and adapters.env.
 
 Runs 100% offline via injected mock HTTP transport; verifies:
-- Default model (`gpt-6.1-terra`) and request parameters (`service_tier="default"`,
+- Default model (`gpt-6-luna`) and request parameters (`service_tier="default"`,
   `reasoning={"effort": "low"}` with no summary, `text={"verbosity": "medium"}`)
 - Exact P0-P3 / P4 wire mapping, `store: false`, `prompt_cache_key`, `<emission>`
   extraction, bounded retries, and usage/cache telemetry

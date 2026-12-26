@@ -1,7 +1,7 @@
 """Cartridge Blueprint loader and structural validator.
 
-Enforces Claim 8 (one harness, many cartridges), Rule 4 (cartridge cannot touch P0),
-and Rule 5 (gated content never appears in P1).
+One harness runs many cartridges, so each one is checked: it cannot touch P0
+(layer rule 4), and its gated content never appears in P1 (layer rule 5).
 """
 
 from __future__ import annotations
@@ -40,7 +40,7 @@ class GatedRegion:
 
 @dataclass(frozen=True)
 class Cartridge:
-    """Validated immutable cartridge blueprint for a flat PA or conversational vertical."""
+    """Validated immutable cartridge blueprint."""
 
     cartridge_id: str
     version: str
@@ -78,7 +78,7 @@ def load_cartridge(path: Path | str) -> Cartridge:
     if root.tag != "cartridge":
         raise CartridgeValidationError(f"root element must be <cartridge>, got <{root.tag}>")
 
-    # Viewport Rule 4: Cartridges are strictly forbidden from defining or overriding <p0>.
+    # Layer rule 4: Cartridges are strictly forbidden from defining or overriding <p0>.
     if root.find(".//p0") is not None:
         raise CartridgeValidationError("Rule 4 violation: cartridge may not contain <p0>")
 
@@ -92,7 +92,7 @@ def load_cartridge(path: Path | str) -> Cartridge:
     timetable_elem = _require_single(root, "timetable")
     lines_elem = _require_single(root, "authored_lines")
 
-    # Parse gated regions & check Viewport Rule 5 (gated text never duplicated in P1).
+    # Parse gated regions & check layer rule 5 (gated text never duplicated in P1).
     p1_bytes = canonicalize(p1_elem)
     gated_regions: list[GatedRegion] = []
     seen_region_ids: set[str] = set()

@@ -1,4 +1,4 @@
-"""Pure, harness-owned turn receipts derived strictly from replayed ledger entries (Block 17a, P45).
+"""Pure, harness-owned turn receipts derived strictly from replayed ledger entries (P45).
 
 Receipts never come from model prose: every line is built from committed
 `tool_call` results in the ledger, plus a single harness-owned heads-up line
