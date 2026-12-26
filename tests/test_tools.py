@@ -187,7 +187,7 @@ def test_in_memory_notes_overlay_and_outside_turn_guard(tmp_path: Path) -> None:
     assert r_dup["count"] == 1
 
     store.save_note("groceries", "Sourdough bread")
-    store.save_note("Reading", "Skein 2.1 White Paper")
+    store.save_note("Reading", "The Time Machine")
 
     single = store.get_notes("groceries")
     assert single["list_name"] == "Groceries"
@@ -196,7 +196,7 @@ def test_in_memory_notes_overlay_and_outside_turn_guard(tmp_path: Path) -> None:
     all_lists = store.get_notes(None)
     assert all_lists["list_count"] == 2
     assert all_lists["total_items"] == 3
-    assert all_lists["lists"]["Reading"] == ["Skein 2.1 White Paper"]
+    assert all_lists["lists"]["Reading"] == ["The Time Machine"]
 
     rem = store.remove_note("groceries", "oat milk")
     assert rem["removed"] is True

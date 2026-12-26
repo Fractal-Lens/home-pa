@@ -748,8 +748,8 @@ def test_p08_bad_input_rejected_cleanly_and_16kb_limit_enforced_both_places(
     with pytest.raises(IngressError):
         normalize("hello \ud800 world")
 
-    # 3. A 15 KB paste (long tarot reading) must succeed through BOTH ingress and app.py!
-    long_reading = "The Fool meets The Star. " * 600  # ~15,000 bytes (< 16,384)
+    # 3. A 15 KB paste must succeed through BOTH ingress and app.py!
+    long_reading = "The quick brown fox ran. " * 600  # ~15,000 bytes (< 16,384)
     assert 12_000 < len(long_reading.encode("utf-8")) < 16_384
     assert normalize(long_reading) == long_reading.strip()
 
@@ -757,7 +757,7 @@ def test_p08_bad_input_rejected_cleanly_and_16kb_limit_enforced_both_places(
         last_error = None
 
         def narrate(self, viewport):  # type: ignore[no-untyped-def]
-            return "Read your spread."
+            return "Read it all."
 
     db_path = tmp_path / "p08.sqlite3"
     sid = "sess_p08_0123456789abcdef"
@@ -789,7 +789,7 @@ def test_p08_bad_input_rejected_cleanly_and_16kb_limit_enforced_both_places(
     try:
         # 15 KB valid message succeeds on app.py too (JSON envelope > 16 KB must be allowed up to 16 KB message).
         st_ok, body_ok = _post(json.dumps({"message": long_reading}).encode("utf-8"))
-        assert st_ok == 200 and body_ok.get("reply") == "Read your spread."
+        assert st_ok == 200 and body_ok.get("reply") == "Read it all."
 
         # Exact 16,384-byte message also passes app.py's request-size check.
         exact_16k = "a" * 16_384
@@ -1389,9 +1389,9 @@ def test_p15_server_refuses_public_allowed_hosts_without_email_allowlist(
     # 3. With a configured allow-list + SESSION_SECRET -> starts cleanly, and requests without a token get HTTP 401.
     monkeypatch.setenv("SESSION_SECRET", "test-p15-session-secret-0123456789")
     guard = FirebaseAuthGuard(
-        allowed_emails=["pm@household.example", "partner@household.example"],
+        allowed_emails=["owner@household.example", "partner@household.example"],
         web_config=FirebaseWebConfig(api_key="k", auth_domain="d", project_id="p", app_id="a"),
-        token_verifier=lambda tok: {"uid": "u1", "email": "pm@household.example", "email_verified": True},
+        token_verifier=lambda tok: {"uid": "u1", "email": "owner@household.example", "email_verified": True},
     )
     server = web_app.create_server(
         host="127.0.0.1",

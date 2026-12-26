@@ -66,7 +66,7 @@ def test_firebase_google_allowlist_blocks_signed_out_and_non_allowed_accounts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # Configure allow-list strictly via environment/config (never hardcoded in app code).
-    monkeypatch.setenv("ALLOWED_EMAILS", "pm@household.example, partner@household.example")
+    monkeypatch.setenv("ALLOWED_EMAILS", "owner@household.example, partner@household.example")
     monkeypatch.setenv("SESSION_SECRET", "test-session-secret-0123456789abcdef")
     monkeypatch.setenv("FIREBASE_WEB_API_KEY", "AIzaFakePublicWebKey")
     monkeypatch.setenv("FIREBASE_AUTH_DOMAIN", "skein-demo.firebaseapp.com")
@@ -74,10 +74,10 @@ def test_firebase_google_allowlist_blocks_signed_out_and_non_allowed_accounts(
     monkeypatch.setenv("FIREBASE_APP_ID", "1:123:web:abc")
 
     tokens: dict[str, dict[str, Any]] = {
-        "tok_pm": {"uid": "uid_pm", "email": "PM@Household.Example", "email_verified": True},
+        "tok_owner": {"uid": "uid_owner", "email": "Owner@Household.Example", "email_verified": True},
         "tok_partner": {"uid": "uid_partner", "email": "partner@household.example", "email_verified": True},
         "tok_stranger": {"uid": "uid_stranger", "email": "stranger@other.example", "email_verified": True},
-        "tok_unverified": {"uid": "uid_unv", "email": "pm@household.example", "email_verified": False},
+        "tok_unverified": {"uid": "uid_unv", "email": "owner@household.example", "email_verified": False},
     }
 
     def fake_verifier(token: str) -> dict[str, Any]:
@@ -87,7 +87,7 @@ def test_firebase_google_allowlist_blocks_signed_out_and_non_allowed_accounts(
 
     guard = FirebaseAuthGuard.from_env(token_verifier=fake_verifier)
     assert guard is not None
-    assert guard.allowed_emails == frozenset({"pm@household.example", "partner@household.example"})
+    assert guard.allowed_emails == frozenset({"owner@household.example", "partner@household.example"})
 
     spy = _SpyNarrator()
     db_path = tmp_path / "auth_pa.sqlite3"
@@ -110,7 +110,7 @@ def test_firebase_google_allowlist_blocks_signed_out_and_non_allowed_accounts(
         assert st_cfg == 200
         assert cfg["auth_required"] is True
         assert cfg["firebase"]["projectId"] == "skein-demo"
-        assert "pm@household.example" not in json.dumps(cfg)
+        assert "owner@household.example" not in json.dumps(cfg)
 
         # 2. Signed-out requests to both /api/history and /api/chat are rejected (401).
         st_h_out, _ = _request(port, "GET", "/api/history")
@@ -157,29 +157,29 @@ def test_firebase_google_allowlist_blocks_signed_out_and_non_allowed_accounts(
         assert spy.calls == 0
 
         # 5. Both allow-listed household accounts succeed (200) and keep separate private histories.
-        st_pm, body_pm = _request(
+        st_owner, body_owner = _request(
             port,
             "POST",
             "/api/chat",
             headers={
-                "Authorization": "Bearer tok_pm",
+                "Authorization": "Bearer tok_owner",
                 "Content-Type": "application/json",
             },
-            body=b'{"message": "Hello from PM"}',
+            body=b'{"message": "Hello from Owner"}',
         )
-        assert st_pm == 200
-        assert body_pm["reply"] == "Hello from your household PA!"
+        assert st_owner == 200
+        assert body_owner["reply"] == "Hello from your household PA!"
         assert spy.calls == 1
 
-        st_pm_h, hist_pm = _request(
+        st_owner_h, hist_owner = _request(
             port,
             "GET",
             "/api/history",
-            headers={"Authorization": "Bearer tok_pm"},
+            headers={"Authorization": "Bearer tok_owner"},
         )
-        assert st_pm_h == 200
-        assert len(hist_pm["messages"]) == 2
-        assert hist_pm["messages"][0]["text"] == "Hello from PM"
+        assert st_owner_h == 200
+        assert len(hist_owner["messages"]) == 2
+        assert hist_owner["messages"][0]["text"] == "Hello from Owner"
 
         st_partner, hist_partner = _request(
             port,
@@ -211,7 +211,7 @@ def test_firebase_google_allowlist_blocks_signed_out_and_non_allowed_accounts(
         assert st_partner_h2 == 200
         assert len(hist_partner2["messages"]) == 2
         assert hist_partner2["messages"][0]["text"] == "Hello from Partner"
-        assert "Hello from PM" not in json.dumps(hist_partner2)
+        assert "Hello from Owner" not in json.dumps(hist_partner2)
     finally:
         server.shutdown()
         server.server_close()
@@ -285,11 +285,11 @@ def test_p5_protections_remain_active_alongside_valid_google_login(
     """Even with a valid allow-listed Google token, non-JSON and foreign Host are still blocked."""
     monkeypatch.setenv("SESSION_SECRET", "test-p5-auth-secret-0123456789")
     guard = FirebaseAuthGuard(
-        allowed_emails=["pm@household.example", "partner@household.example"],
+        allowed_emails=["owner@household.example", "partner@household.example"],
         web_config=FirebaseWebConfig(api_key="k", auth_domain="d", project_id="p", app_id="a"),
         token_verifier=lambda tok: {
-            "uid": "uid_pm",
-            "email": "pm@household.example",
+            "uid": "uid_owner",
+            "email": "owner@household.example",
             "email_verified": True,
         },
     )
@@ -474,7 +474,7 @@ def test_verify_via_firebase_admin_passes_project_id_options(
     fake_auth = types.ModuleType("firebase_admin.auth")
     fake_auth.verify_id_token = lambda tok: {  # type: ignore[attr-defined]
         "uid": "u_admin_1",
-        "email": "pm@household.example",
+        "email": "owner@household.example",
         "email_verified": True,
     }
     fake_admin.initialize_app = _fake_init_app  # type: ignore[attr-defined]
@@ -484,7 +484,7 @@ def test_verify_via_firebase_admin_passes_project_id_options(
     monkeypatch.setitem(sys.modules, "firebase_admin.auth", fake_auth)
 
     guard = FirebaseAuthGuard(
-        allowed_emails=["pm@household.example"],
+        allowed_emails=["owner@household.example"],
         web_config=FirebaseWebConfig(
             api_key="k",
             auth_domain="demo.firebaseapp.com",
@@ -494,5 +494,5 @@ def test_verify_via_firebase_admin_passes_project_id_options(
     )
     res = guard.authenticate("Bearer valid-admin-token")
     assert res.ok is True
-    assert res.email == "pm@household.example"
+    assert res.email == "owner@household.example"
     assert init_calls == [{"options": {"projectId": "my-proj-123"}}]

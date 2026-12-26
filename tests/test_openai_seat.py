@@ -32,7 +32,7 @@ def test_missing_api_key_raises_clear_error(monkeypatch: pytest.MonkeyPatch) -> 
 
 
 def test_extract_emission_pulls_inner_text_and_rejects_untagged() -> None:
-    assert extract_emission("scratch\n<emission>Hello PM!</emission>\ntrailing") == "Hello PM!"
+    assert extract_emission("scratch\n<emission>Hello there!</emission>\ntrailing") == "Hello there!"
     assert extract_emission("No tags here.") is None
     assert extract_emission("<emission>   </emission>") is None
 
