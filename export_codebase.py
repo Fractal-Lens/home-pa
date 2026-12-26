@@ -4,9 +4,9 @@ Run with:
     py export_codebase.py
 
 Records a Git provenance header (commit, branch, working-tree cleanliness, and
-UTC export time) at the top of the snapshot. Excludes secrets (.env, .env.*),
-databases (*.sqlite3, *.db), virtualenvs, caches, build outputs, binary files,
-and the snapshot file itself.
+UTC export time) at the top of the snapshot. Excludes secrets (.env and .env.*,
+but not the .env.example template), databases (*.sqlite3, *.db), virtualenvs,
+caches, build outputs, binary files, and the snapshot file itself.
 """
 
 from __future__ import annotations
@@ -116,6 +116,8 @@ def _is_excluded_file(path: Path, output_path: Path) -> bool:
     if path.resolve() == output_path.resolve():
         return True
     name_low = path.name.lower()
+    if name_low == ".env.example":
+        return False  # the settings template: names and defaults, no secrets
     if name_low == ".env" or name_low.startswith(".env."):
         return True
     for pat in EXCLUDED_FILENAME_PATTERNS:

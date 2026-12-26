@@ -13,7 +13,8 @@ Thanks for looking. Here's what I'm after and how to send it, so your time isn't
 
 - **Where they go.** A model connector goes in `connectors/models/` and a store in `connectors/stores/`. The first pull request creates the folder. Nothing in `skein/` changes.
 - **What they may use.** A connector may bring its own packages. The core may not.
-- **What they must pass.** The contract tests in `tests/contracts/`, the same tests the OpenAI seat and the SQLite store pass. Each test file says how to point it at your class. A store also needs a few methods that the app and `forget.py` call but `LedgerStore` doesn't list, and the tests cover those too.
+- **What they need beyond the interface.** The app and `forget.py` call a few store methods that `LedgerStore` doesn't list, and a model seat with only `narrate` gets no lists, weather or other tools. `store_contract.py` and `seat_contract.py`, both in `tests/contracts/`, list everything at the top.
+- **What they must pass.** Those same contract tests, which the SQLite store and the OpenAI seat pass too. To test yours, add it to the list in `test_store_contract.py` or `test_seat_contract.py`. `example_store.py` and `example_seat.py` are small connectors to start from.
 - **Turning one on.** There's no setting that picks a connector yet, because the app builds the OpenAI seat and the SQLite store itself. I'll add one with the first connector that passes, so your pull request only needs the connector and its tests.
 
 [ADR-036](DECISIONS.md) has the full rule.
