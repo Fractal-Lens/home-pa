@@ -3622,6 +3622,7 @@ def test_p32_cartridge_v190_rules_retry_offer_and_clean_upgrade_from_v180(
 ) -> None:
     monkeypatch.delenv("ALLOWED_EMAILS", raising=False)
     monkeypatch.delenv("ALLOWED_HOSTS", raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-fake")
 
     # 1. Live cartridge loads at 1.9.0 with r_plain_text, r_time, updated memory/continuity, and retry_offer.
     live = load_cartridge(CARTRIDGE_PATH)
