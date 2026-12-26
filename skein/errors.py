@@ -8,7 +8,7 @@ from __future__ import annotations
 
 # The design revision the ledger format follows, saved with every entry. It isn't the app's version.
 SKEIN_SPEC_VERSION = "2.1-draft-revB"
-PACKAGE_VERSION = "0.1.0"
+PACKAGE_VERSION = "0.2.0"
 
 
 class SkeinError(Exception):

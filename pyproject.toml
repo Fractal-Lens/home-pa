@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "skein-harness"
-version = "0.1.0"
+version = "0.2.0"
 description = "Skein's deterministic harness core (P0-P4 viewport, house XML canonicalizer, append-only ledger)"
 readme = "README.md"
 authors = [{ name = "Fractal-Lens" }]
