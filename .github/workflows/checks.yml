@@ -1,0 +1,73 @@
+name: Checks
+
+# These run code that nobody has read yet. So nothing here can write to the repo, and a pull
+# request never sees a secret (ADR-037 in DECISIONS.md).
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Tests (${{ matrix.python }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.14"] # what Ubuntu 24.04 and 26.04 servers have
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install -e ".[dev]"
+      - run: python -m pytest -q
+
+  rules:
+    name: CLA and core
+    if: github.event_name == 'pull_request' && github.event.pull_request.user.login != github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 2 # the pull request merged into main, and main before it
+      - name: Nothing off limits changes
+        run: |
+          if ! git diff --exit-code --stat --ignore-submodules=none HEAD^1 HEAD -- \
+              ':(icase)skein' ':(icase).github' ':(icase)tests/private_names.py'; then
+            echo "::error::This changes skein/, .github/ or tests/private_names.py. CONTRIBUTING.md says what to do instead."
+            exit 1
+          fi
+      - name: The CLA is signed
+        if: always()
+        env:
+          DESCRIPTION: ${{ github.event.pull_request.body }}
+          SIGNED: '^[[:space:]]*([-*][[:space:]]*\[x\][[:space:]]*)?I have read the CLA Document and I hereby sign the CLA\.?[[:space:]]*$'
+        run: |
+          if ! grep -iqE "$SIGNED" <<< "$DESCRIPTION"; then
+            echo "::error::Tick the CLA box in the description. If it's gone, add this line: I have read the CLA Document and I hereby sign the CLA"
+            exit 1
+          fi
+
+  private-names:
+    name: Private names
+    if: github.event_name == 'push' && github.repository == 'Fractal-Lens/home-pa'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # every version, and every tag
+      - run: python3 -I tests/private_names.py # -I: no other file in tests/ runs with the secret
+        env:
+          PRIVATE_NAMES: ${{ secrets.PRIVATE_NAMES }}
