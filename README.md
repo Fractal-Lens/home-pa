@@ -1,6 +1,8 @@
-# SkeinLite Home PA
+# Home Personal Assistant
 
-**A small AI assistant for your household that you host yourself, where the code, not the model, keeps track of what happened.**
+*Powered by Skein Harness*
+
+**A small, text-only AI assistant for your household that you host yourself, where the code, not the model, keeps track of what happened.**
 
 Everyone in the house signs in with Google and gets their own chat. It keeps your lists, checks the weather and the headlines, does date math, and every time it saves something, it shows you a receipt written by the app, not by the model.
 
@@ -41,14 +43,14 @@ Commands that start with `skein:` run without calling the model at all. Send `sk
 You need Python 3.12 or newer and an [OpenAI API key](https://platform.openai.com/api-keys).
 
 ```bash
-git clone https://github.com/fractal-lens/skein && cd skein
-python -m venv .venv && source .venv/bin/activate && pip install -e .
-echo "OPENAI_API_KEY=sk-your-key-here" > .env && python chat.py
+git clone https://github.com/Fractal-Lens/home-pa && cd home-pa
+python3 -m venv .venv && source .venv/bin/activate && pip install -e .
+echo "OPENAI_API_KEY=<your-openai-key>" > .env && python chat.py
 ```
 
-That opens a chat in your terminal. On Windows, activate with `.venv\Scripts\activate` instead of the `source` command.
+Put your key in place of `<your-openai-key>` first. That opens a chat in your terminal, with its own test database, `pa_dev.sqlite3`. On Windows, run the same lines in Git Bash, with `python` in place of `python3` and `source .venv/Scripts/activate` in place of `source .venv/bin/activate`.
 
-For the web version, run `python app.py` and open http://127.0.0.1:8000. On your own computer, sign-in is off and it runs as a single user.
+For the web version, run `python app.py` and open http://127.0.0.1:8000. On your own computer, sign-in is off, it runs as a single user, and it keeps its history in `pa_chat.sqlite3`.
 
 ## Put it online for your household
 
@@ -59,51 +61,56 @@ Follow **[LAUNCH_GUIDE.md](LAUNCH_GUIDE.md)**. It's the setup my household runs:
 - **Members can't see each other's chats or lists.** Each person's history is filed under an ID made from a secret only the server holds. No email address is stored with it.
 - **Whoever runs the server can read the database.** It's a file on their machine. Run it for people who trust you, and tell them.
 - **Messages go to the model provider** (OpenAI today) to get a reply.
-- **Erasing is an admin step.** The person running the server uses `forget.py`. There's no delete button in the app yet.
+- **Weather and headline lookups go out too.** Weather comes from Open-Meteo and headlines from Google News. They get the place or the search words, not your account or your chat.
+- **Erasing is an admin step.** The person running the server uses `forget.py`. There's no delete button in the app yet, and backups taken earlier still hold what was erased.
 - **The record catches corruption, not forgery.** A hash chain catches accidental damage and broken links. It won't stop someone with direct access to the file from rewriting it.
 
 ## How it works
 
-- **The same well-ordered prompt every turn.** It's built in five layers. The stable part (rules, persona, the person, the time of day) changes only through logged events, so the provider can cache it. Lately, 82 to 88% of the input comes from cache.
+- **The same well-ordered prompt every turn.** It's built in five layers. The stable part (rules, persona, the person and the part of the day) changes only through logged events, and finished turns are only ever added to, never rewritten, so the provider can cache both. Lately, 82 to 88% of the input comes from cache.
 - **An append-only ledger.** Every turn is written to a hash-chained SQLite record. History and lists are rebuilt from it, so what the app knows is exactly what happened.
-- **Small and plain.** The core is the Python standard library plus `tzdata`. No database server, no web framework, no other packages.
+- **Small and plain.** The core is the Python standard library plus `tzdata`. No database server, no web framework, no other runtime packages.
 - **Promises with tests.** Every guarantee is listed in [PROMISES.md](PROMISES.md) with the test that guards it. Every design decision, including the ones I reversed, is in [DECISIONS.md](DECISIONS.md).
 - **Small models only.** It refuses to start on a model that isn't on its small-model list, unless you name one on purpose.
 - **Design notes stay internal.** Comments in the code cite my design notes by number ("Claim 3", "Rule 2" and so on). Those notes aren't published. The code, the tests, PROMISES.md and DECISIONS.md are the public record.
 
 ## Bring your own model or storage
 
-Today it talks to OpenAI and stores to SQLite. I'd love pull requests that add other model providers, local models included, or other storage, as connectors in `connectors/models/` and `connectors/stores/`. The core in `skein/` stays dependency-free and doesn't take connectors itself.
+Today it talks to OpenAI and stores to SQLite. I'd love pull requests that add other model providers, local models included, or other storage, as connectors in `connectors/models/` and `connectors/stores/`. A model provider plugs in behind the `NarratorSeat` interface and a store behind `LedgerStore`. The core in `skein/` takes no outside changes and stays the standard library plus `tzdata`.
 
-A local model behind an OpenAI-compatible server (set `OPENAI_API_BASE` and `MODEL_OVERRIDE`) may already work. I haven't tested it, so if you do, tell me how it went.
+There's no setting that picks a connector yet, because the app builds the OpenAI seat and the SQLite store itself. I'll add one with the first connector that passes the contract tests in `tests/contracts/`, the same tests the OpenAI seat and the SQLite store pass. [CONTRIBUTING.md](CONTRIBUTING.md) has the details.
+
+A local model behind a server that speaks OpenAI's Responses API may already work without a connector. Set `OPENAI_API_BASE` to its address, both `OPENAI_MODEL` and `MODEL_OVERRIDE` to its name, and `OPENAI_API_KEY` to any placeholder if the server doesn't check keys. I haven't tested it, so if you do, tell me how it went.
 
 ## Reference
 
 ### Settings
 
-Settings go in `.env` in the app's folder, or in the environment. On your own computer, `OPENAI_API_KEY` is the only one you need. Number and choice settings with a bad value are refused at startup.
+Settings go in `.env` in the app's folder, or in the environment. [`.env.example`](.env.example) is a template with all of them. On your own computer, `OPENAI_API_KEY` is the only one you need. Bad values for the token caps, the timeout, the verbosity, the cache markers and the cache lifetime are refused at startup.
 
 | Setting | Default or example | Needed | What it does |
 | --- | --- | --- | --- |
 | `OPENAI_API_KEY` | `sk-...` | Always | Your OpenAI API key. |
 | `OPENAI_MODEL` | `gpt-6-luna` | No | The model. It must be on the small-model list unless `MODEL_OVERRIDE` names it. |
 | `MODEL_OVERRIDE` | unset | No | Allows one model that isn't on the small-model list. Must match `OPENAI_MODEL` exactly. |
-| `OPENAI_API_BASE` | `https://api.openai.com/v1` | No | Another OpenAI-compatible address. |
+| `OPENAI_API_BASE` | `https://api.openai.com/v1` | No | Another address that speaks OpenAI's Responses API. |
 | `OPENAI_SERVICE_TIER` | `default` | No | OpenAI's speed tier. |
 | `OPENAI_CACHE_MARKERS` | `auto` | No | Explicit prompt-cache markers: `auto`, `on` or `off`. |
 | `OPENAI_CACHE_TTL` | `30m` | No | How long the prompt cache lives: `30m` or `12h`. |
 | `MAX_OUTPUT_TOKENS` | `2000` | No | The output cap per call, reasoning included. |
-| `LONG_OUTPUT_TOKENS` | `6000` | No | The cap for one reply after `skein: long`. |
+| `LONG_OUTPUT_TOKENS` | `6000` | No | The cap for one reply after `skein: long`, in the web app. |
 | `MODEL_VERBOSITY` | `medium` | No | `low`, `medium` or `high`. |
 | `MODEL_TIMEOUT_S` | `120` | No | Seconds before a model call times out. Timeouts aren't retried. |
 | `ALLOWED_EMAILS` | `you@example.com,them@example.com` | With sign-in | The Google accounts allowed in. Required for `--require-auth`, any bind that isn't local, or `ALLOWED_HOSTS`. |
-| `ALLOWED_HOSTS` | `pa.example.com` | Behind a proxy | The hostnames the app answers to. Setting it turns sign-in on. |
+| `ALLOWED_HOSTS` | `pa.example.com` | Behind a proxy | The hostnames the app answers to, besides localhost. Setting it requires `ALLOWED_EMAILS`, so sign-in is on. |
 | `SESSION_SECRET` | a long random string | With sign-in | The key behind each person's private session ID. Never change it once the app is in use. |
 | `AUTH_PROVIDER` | `firebase` | No | The sign-in provider. Firebase is the one that works today. |
 | `FIREBASE_WEB_API_KEY` | from Firebase | With sign-in | The Firebase web app's API key. |
-| `FIREBASE_PROJECT_ID` | `<project>` | With sign-in | The Firebase project, used to check sign-ins. |
+| `FIREBASE_PROJECT_ID` | `<project>` | With sign-in | The Firebase project. The sign-in page uses it. |
 | `FIREBASE_APP_ID` | from Firebase | Recommended | The Firebase web app's App ID. |
 | `FIREBASE_AUTH_DOMAIN` | `<project>.firebaseapp.com` | No | The sign-in domain. It defaults to `<project>.firebaseapp.com`. Set it to your own address for home-screen sign-in. |
+
+**Time zone.** The house time zone lives in the cartridge, `cartridges/pa_v1/blueprint.xml`, and is `America/Los_Angeles` by default. If you change it after people have chatted, also raise the cartridge's `version` in the same file, or the app refuses to start. That check protects existing history.
 
 ### Chat commands
 
@@ -117,7 +124,7 @@ These never call the model.
 
 ### Admin scripts
 
-Run these from the app's folder. Take the session ID from `skein: diagnostic`.
+Run these from the app's folder. Take the session ID from `skein: diagnostic`. With sign-in off, it's `sess_local_pa_default`.
 
 ```bash
 python usage_report.py --db pa_chat.sqlite3 --session <session-id> --days 7
@@ -129,25 +136,25 @@ That reports tokens and estimated cost per day. Use `--days 0` for all time, and
 python forget.py --db pa_chat.sqlite3 --session <session-id> --find "some phrase"
 ```
 
-That finds the turn. Then `--turn <n>` shows what forgetting it would change, and `--turn <n> --yes` erases it. Erased text replays as `[removed]`, and the hash chain stays whole.
+That finds the turn. Run it again with `--turn <n>` in place of `--find` to see what forgetting it would change, then add `--yes` to erase it. Erased text replays as `[removed]`, and the hash chain stays whole. It refuses a turn whose forgetting would bring back something you removed, and tells you which turn to forget first.
 
 ### Home-screen sign-in
 
-Opened from a phone's home screen, Google sign-in uses a redirect instead of a pop-up. On your own address, that needs three things, and the launch guide's steps 7 and 9 set them up:
+Opened from a phone's home screen, Google sign-in uses a redirect instead of a pop-up. On your own address, that needs three things, and the launch guide's steps 7, 8 and 9 set them up:
 
 1. `FIREBASE_AUTH_DOMAIN` (Firebase's `authDomain`) set to your own address.
 2. Caddy proxying `/__/auth/*` to `https://<project>.firebaseapp.com`, with `header_up Host {upstream_hostport}`.
-3. `https://<your-address>/__/auth/handler` added as an authorized redirect URI on the OAuth web client.
+3. `https://<address>/__/auth/handler` added as an authorized redirect URI on the OAuth web client.
 
 ---
 
 ## Under the hood: a testbed for Skein
 
-The home PA is the first app built on **SkeinLite**, the light edition of a harness I call **Skein**. SkeinLite keeps the rules tight: at most two model seats, small or local models only, and one pass per turn. An app plugs in as a **cartridge**, a single file holding its persona, rules and tool list, and the harness checks that file's fingerprint every time it starts.
+Home Personal Assistant is the first app built on **SkeinLite**, the light edition of **Skein Harness**. SkeinLite keeps the rules tight: at most two model seats, small or local models only, and one pass per turn. An app plugs in as a **cartridge**, a single file holding its persona, rules and tool list, and the harness checks that file's fingerprint every time it starts.
 
 A household is a great proving ground. People come back every day, they notice when the assistant forgets or makes something up, and privacy between them matters. Memory, saving, time, who's talking: the harness has to get every one of those right, not the model. That's what Skein is built to show.
 
-**Next for the PA:** a shared household board, where anyone can post a list for everyone and posts expire on their own, and a second model seat that reads each request before the main one answers. Both are designed and not built yet.
+**Next for the assistant:** a shared household board, where anyone can post a list for everyone and posts expire on their own, and a second model seat that reads each request before the main one answers. Both are designed and not built yet.
 
 ---
 
@@ -155,7 +162,7 @@ A household is a great proving ground. People come back every day, they notice w
 
 Skein didn't start as a home assistant. I designed it to run **characters in games**, and that's still where it's headed.
 
-You can see it in the names. The model's seat is the **Narrator**, your message is `<player_input>`, and an app is a **cartridge**. My plan for proving it out has three small builds: **one character, a small dungeon, and a classifier.** The home PA isn't one of them. It's a practice run of the same ideas, built first because people would use it every day.
+You can see it in the names. The model's seat is the **Narrator**, your message is `<player_input>`, and an app is a **cartridge**. My plan for proving it out has three small builds: **one character, a small dungeon, and a classifier.** The assistant isn't one of them. It's a practice run of the same ideas, built first because people would use it every day.
 
 Here's why the pattern fits game characters:
 
@@ -174,8 +181,17 @@ Here's why the pattern fits game characters:
 
 None of these are built yet. If any of them sound like your kind of project, open an issue and say hi.
 
+## Known gaps
+
+- **One reply at a time for the whole household.** If two people send a message at the same moment, the second waits for the first reply. Per-person queues are planned.
+- **Sign-in problems aren't explained well yet.** If the server can't reach Google, the page says your sign-in is invalid or expired. If an account isn't allowed in, the page doesn't say which account it was. Reload the page to try again, and check that `ALLOWED_EMAILS` has the account's exact address.
+- **Relative days in a note go stale.** A note that says "dentist tomorrow" still says tomorrow next week, because the assistant isn't told when it was saved. Put the date in the note.
+- **Three checks for cartridge authors aren't finished.** The core doesn't yet refuse a region gated in layer P3, and unlocking one stops the next turn. The check that keeps a gated region's text out of the persona layer can miss text with `&`, `<` or `>`, and can wrongly refuse a very short region. And renaming a time band in a cartridge upgrade makes `skein: diagnostic` fail for each person until they send a message. The bundled cartridge has no gated regions and renames nothing, so this only matters if you write your own.
+
 ## License and credits
 
 Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+
+Contributions are welcome under a short [contributor license agreement](CLA.md): you keep your copyright. Start with [CONTRIBUTING.md](CONTRIBUTING.md). To report a security problem, see [SECURITY.md](SECURITY.md).
 
 Designed and specified by Fractal-Lens. The code was drafted by AI coding models under my direction, test-first, and every change was reviewed before it merged.
