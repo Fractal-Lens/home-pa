@@ -1,6 +1,8 @@
-"""Promise verification tests mapped 1-to-1 to PROMISES.md.
+"""The promises in PROMISES.md, each with a test that can fail.
 
-Each test checks real, observable behavior for its promise.
+They're in number order: to see how P21 is guarded, search this file for `test_p21`. Each
+test checks real, observable behavior for its promise. P22 is retired. Parts of P18 and
+P47, and all of P49 and P50, have files of their own, listed in tests/README.md.
 """
 
 from __future__ import annotations
