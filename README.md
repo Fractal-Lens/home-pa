@@ -112,7 +112,7 @@ Follow **[LAUNCH_GUIDE.md](LAUNCH_GUIDE.md)**. It's the setup my household runs:
 - **Whoever runs the server can read the database.** It's a file on their machine. Run it for people who trust you, and tell them.
 - **Messages go to the model provider** (OpenAI today) to get a reply.
 - **Weather and headline lookups go out too.** Weather comes from Open-Meteo and headlines from Google News. They get the place or the search words, not your account or your chat.
-- **Erasing is an admin step.** The person running the server uses `forget.py`. There's no delete button in the app yet, and backups taken earlier still hold what was erased.
+- **Erasing is an admin step.** The person running the server uses `forget.py`. There's no delete button in the app yet, and backups taken earlier still hold what was erased. The record also keeps a fingerprint of the erased text, so someone with the file could test a guess at what it said.
 - **The record catches corruption, not forgery.** A hash chain catches accidental damage and broken links. It won't stop someone with direct access to the file from rewriting it.
 
 ## How it works
@@ -257,6 +257,7 @@ None of these are built yet. If any of them sound like your kind of project, ope
 
 ## Known gaps
 
+- **There's no one-click install yet.** Trying it takes a terminal and Python, and putting it online means following the [launch guide](LAUNCH_GUIDE.md) step by step. An easier setup is planned, once more of the features are in.
 - **One reply at a time for the whole household.** If two people send a message at the same moment, the second waits for the first reply. Per-person queues are planned.
 - **Sign-in problems aren't explained well yet.** If the server can't reach Google, the page says your sign-in is invalid or expired. If an account isn't allowed in, the page doesn't say which account it was. Reload the page to try again, and check that `ALLOWED_EMAILS` has the account's exact address.
 - **The red "nothing was saved" line goes by the reply's wording,** so it can miss an unusual claim. Trust the receipt: if there isn't one, nothing was saved.
@@ -269,6 +270,6 @@ Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
 
 Contributions are welcome under a short [contributor license agreement](CLA.md): you keep your copyright. Start with [CONTRIBUTING.md](CONTRIBUTING.md). To report a security problem, see [SECURITY.md](SECURITY.md).
 
-Weather data comes from [Open-Meteo](https://open-meteo.com/) (CC BY 4.0), whose free service is for non-commercial use. Headlines come from Google News, whose terms allow personal use. To run this for a business, swap in other sources.
+Weather data comes from [Open-Meteo](https://open-meteo.com/) (CC BY 4.0), whose free service is for non-commercial use. Headlines come from Google News's public feed, for personal reading. To run this for a business, swap in other sources.
 
 Designed and specified by me, Fractal-Lens. AI coding models drafted the code under my direction, test-first, and every change was reviewed before it merged.
