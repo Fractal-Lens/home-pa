@@ -117,7 +117,7 @@ Follow **[LAUNCH_GUIDE.md](LAUNCH_GUIDE.md)**. It's the setup my household runs:
 
 ## How it works
 
-- **The same well-ordered prompt every turn.** It's built in five layers. The stable part (rules, persona, the person and the part of the day) changes only through logged events, and finished turns are only ever added to, never rewritten, so the provider can cache both. Lately, 82 to 88% of the input comes from cache.
+- **The same well-ordered prompt every turn.** It's built in five layers. The stable part (rules, persona, user profile and part of the day) changes only through logged events, and finished turns are only ever added to, never rewritten, so the provider can cache both. Lately, 82 to 88% of the input comes from cache.
 - **An append-only ledger.** Every turn is written to a hash-chained SQLite record. History and lists are rebuilt from it, so what the app knows is exactly what happened.
 - **Small and plain.** The core is the Python standard library plus `tzdata`. No database server, no web framework, no other runtime packages. The web server is Python's own `ThreadingHTTPServer`, on purpose: it sits behind Caddy and serves one household.
 - **Promises with tests.** Every guarantee is listed in [PROMISES.md](PROMISES.md) with the test that guards it. Every design decision, including the ones I reversed, is in [DECISIONS.md](DECISIONS.md).
@@ -133,7 +133,7 @@ The code has a few names of its own. This is what they mean.
 | **App** | Everything around the harness: `app.py` (the web server), `chat.py` (the terminal chat), `adapters/` (OpenAI and Google sign-in), `web/` (the page) and the cartridge. |
 | **Cartridge** | The one file that makes the harness this assistant: its persona, rules, tool list and times of day. It's `cartridges/pa_v1/blueprint.xml`. |
 | **Seat** | A place where a model plugs in. This app has one, the **Narrator**, which writes the replies. |
-| **Viewport** | The whole prompt for one turn, built fresh each time in five layers, P0 to P4: the harness's safety rules, the cartridge's persona and rules, the person, the part of the day, and last the conversation with the new message. |
+| **Viewport** | The whole prompt for one turn, built fresh each time in five layers, P0 to P4: the harness's safety rules, the cartridge's persona and rules, the user profile, the part of the day, and last the conversation with the new message. |
 | **Layer rules** | Eight rules every viewport follows. They're listed at the top of `skein/viewport.py`, and the code cites them by number. |
 | **Frozen half, moving half** | P0 to P3, which stay the same to the byte until a logged event changes them, and P4, which grows with every turn. |
 | **Tripwire** | The check that stops a turn if the frozen half changed without a logged event. |

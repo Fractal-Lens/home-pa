@@ -291,6 +291,7 @@ Planning a change to storage, hosting, sign-in, the model settings or how the pr
 - **Context:** SkeinLite gates content in P2 only and reserves P3 for the active time band. The code does not enforce this yet: `skein/cartridge.py` accepts a gated region with `layer` "P2" or "P3", while `_EVENT_AUTHORIZED_LAYERS` in `skein/ledger.py` lets a `milestone` change only P2. Unlocking a P3-gated region would change P3 without an authorizing event, and the tripwire would halt the next turn. The live cartridge `pa_v1` has no gated regions, so the fault is latent.
 - **Decision:** SkeinLite reserves P3 for the active time band, changed only by `scene_change` (or by `cartridge_release`, per ADR-026). Gated regions must target P2, and milestones authorize P2 only. The loader will refuse a P3-gated region with a clear message. A future cartridge that needs P3 gates requires its own ADR.
 - **Consequence:** Each frozen layer keeps one kind of content. Until that check is built, a cartridge author could load a P3-gated region that halts on unlock; no shipped cartridge does.
+- **Status update (2026-12-26):** Other cues for the whole house, such as a holiday or guests staying, may join P3 later. Each needs its own ADR first. Until then P3 holds only the time band.
 
 ---
 
