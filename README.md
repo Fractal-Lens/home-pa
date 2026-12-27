@@ -43,7 +43,7 @@ The [`skein/`](skein/) page goes through it step by step, with the file that doe
 | [`cartridges/`](cartridges/) | **The assistant's character,** in one short file: persona, rules, tools and times of day. |
 | [`adapters/`](adapters/) | **The plugs to the outside:** OpenAI and Google sign-in. |
 | [`app.py`](app.py), [`web/`](web/) | **The web server and the page** people chat on. [`chat.py`](chat.py) is a chat in the terminal. |
-| [`tests/`](tests/) | **More than 300 tests.** They need no key and no network. |
+| [`tests/`](tests/) | **More than 280 tests.** They need no key and no network. |
 | [PROMISES.md](PROMISES.md) | **What it guarantees,** each with the test that guards it. |
 | [DECISIONS.md](DECISIONS.md) | **Why it's built this way,** including what I tried and dropped. |
 | [AGENTS.md](AGENTS.md) | **Pointing a review bot at this?** That page is for it: the map, the rules that must hold, and the odd-looking things that are on purpose. |

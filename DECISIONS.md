@@ -338,13 +338,12 @@ Planning a change to storage, hosting, sign-in, the model settings or how the pr
 
 ---
 
-## ADR-035 — Public Release: The Whole History, Rewritten Once
+## ADR-035 — Public Release
 - **Date:** 2026-12-25
-- **Status:** `Decided`
-- **Context:** This began as a private project, and it goes public as a whole repo, history included. The code, tests and decisions must keep their meaning, and the live server must keep running unchanged.
-- **Decision:** Before the release, the history is rewritten once, on a copy, so that no version carries personal details. Only `main` and the release tags are published, every commit carries the maintainer's public name, and the original stays private. The cartridge, the P0 text and LICENSE don't change by one byte, so existing ledgers keep verifying (P14). A guard test keeps personal details out from then on (P49).
-- **Consequence:** Commit IDs differ from the private original's. A few tests use neutral sample names and check exactly what they did before.
-- **Status update (2026-12-25):** `Achieved`. Private shorthand in the docs, the comments and a few tests' sample data became plain words too. The app works exactly as before.
+- **Status:** `Achieved`
+- **Context:** I built this in private, and I want to share all of it: the code, the tests, these decisions and the history. None of them may change its meaning, and the server my household uses must keep running.
+- **Decision:** `main` and the release tags go public, under the name Fractal-Lens. The docs, the comments and the history get one editing pass first, and no decision changes. The cartridge, the P0 text and LICENSE stay the same to the byte, so existing ledgers keep verifying (P14).
+- **Consequence:** Anyone can follow how it was built, commit by commit. The app works exactly as before. P49 checks the repo for keys, settings files and databases.
 
 ---
 
@@ -362,5 +361,5 @@ Planning a change to storage, hosting, sign-in, the model settings or how the pr
 - **Date:** 2026-12-25
 - **Status:** `Active`
 - **Context:** On a public repo, anyone can open a pull request, and the checks run on code that nobody has read yet. Contributors also sign a CLA. The usual way is a bot that answers strangers' pull requests and comments with a token that can write to the repo. The one I'd planned to use, CLA Assistant's GitHub action, was archived on 2026-03-23, and since 2026-12-02 GitHub blocks the trigger it needs, `pull_request_target`, in public repos unless the owner allows it.
-- **Decision:** No workflow here gets write access, and none uses a trigger that gives a stranger's pull request or comment the repo's own rights (`pull_request_target`, `workflow_run`, `issue_comment`). One workflow, `checks.yml`, runs on ordinary pull requests with a token that can only read. It runs the tests. For everyone but the maintainer it also checks that nothing in `skein/` (ADR-036), nothing in `.github/` and not the guard's script changes, and that the CLA box in the description is ticked. That ticked line is the signature, one in each pull request, so there's no list to keep. The guard's private list (P49) is a secret that only a push to `main` can read. The guard's script alone runs with it, and Python's `-I` setting keeps that script from importing any other file in the repo.
+- **Decision:** No workflow here gets write access, and none uses a trigger that gives a stranger's pull request or comment the repo's own rights (`pull_request_target`, `workflow_run`, `issue_comment`). One workflow, `checks.yml`, runs on ordinary pull requests with a token that can only read, and has no secrets. It runs the tests. For everyone but me it also checks that nothing in `skein/` (ADR-036) or `.github/` changes, and that the CLA box in the description is ticked. That ticked line is the signature, one in each pull request, so there's no list to keep.
 - **Consequence:** A pull request runs its own copy of the workflow and of the tests, so one that edits `.github/`, `tests/` or `pyproject.toml` could turn its own checks green. That's why I read the list of changed files before merging, and CODEOWNERS asks for my review on everything. The repo is set to put a pull request's description into the merge commit, so each signature ends up in the history too.

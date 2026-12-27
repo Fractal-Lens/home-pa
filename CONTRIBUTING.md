@@ -24,7 +24,7 @@ New to the code? The [front page](README.md) has the picture, and [AGENTS.md](AG
 ## What I won't take
 
 - **Changes to the core in `skein/`.** The app's guarantees rest on it. It stays the Python standard library plus `tzdata`, and every change to it starts with a decision record and a failing test. If you think the core has a bug, open an issue, and I'll fix it that way.
-- **Changes to `.github/` or `tests/private_names.py`.** The checks on pull requests live there. If one is wrong, open an issue.
+- **Changes to `.github/`.** The checks on pull requests live there. If one is wrong, open an issue.
 - **Features the decisions already turned down.** Read [DECISIONS.md](DECISIONS.md) first, the rejected ones included. Calendar scheduling and reminders are out (ADR-003). So are other databases, ORMs and speed-only cache tables inside the core (ADR-001, ADR-024). A store connector outside the core is different, and welcome.
 
 ## How to send a change

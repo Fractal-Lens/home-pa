@@ -16,7 +16,7 @@ pip install -e ".[dev]"
 python -m pytest -q
 ```
 
-The tests need no API key and no network. One test skips unless the maintainer's private list is set, which is normal. `app.py` and `chat.py` call a paid model, so don't start them to try something. Give `SkeinEngine` a stand-in seat instead, as the tests do.
+The tests need no API key and no network. `app.py` and `chat.py` call a paid model, so don't start them to try something. Give `SkeinEngine` a stand-in seat instead, as the tests do.
 
 ## Where things are
 
@@ -90,7 +90,7 @@ README.md lists the known gaps, near its end. Report one only if it's worse than
 
 ## If you change code
 
-- Outside pull requests don't change `skein/`, `.github/` or `tests/private_names.py`. For a bug there, open an issue. [CONTRIBUTING.md](CONTRIBUTING.md) has the details, and says how to add a model or a store.
+- Outside pull requests don't change `skein/` or `.github/`. For a bug there, open an issue. [CONTRIBUTING.md](CONTRIBUTING.md) has the details, and says how to add a model or a store.
 - Never edit a test that guards a promise just to make new code pass.
 - Never commit `.env` or a `.sqlite3` file, and never try things out on `pa_chat.sqlite3`, the web app's database.
 - Use made-up names in examples and test data: person1, person2, place1, and addresses at `example.com`.
