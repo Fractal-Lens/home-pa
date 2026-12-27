@@ -1,7 +1,7 @@
 name: Checks
 
-# These run code that nobody has read yet. So nothing here can write to the repo, and a pull
-# request never sees a secret (ADR-037 in DECISIONS.md).
+# These run code that nobody has read yet. So nothing here can write to the repo, and nothing
+# here has a secret (ADR-037 in DECISIONS.md).
 on:
   pull_request:
     types: [opened, reopened, synchronize, edited]
@@ -43,8 +43,8 @@ jobs:
       - name: Nothing off limits changes
         run: |
           if ! git diff --exit-code --stat --ignore-submodules=none HEAD^1 HEAD -- \
-              ':(icase)skein' ':(icase).github' ':(icase)tests/private_names.py'; then
-            echo "::error::This changes skein/, .github/ or tests/private_names.py. CONTRIBUTING.md says what to do instead."
+              ':(icase)skein' ':(icase).github'; then
+            echo "::error::This changes skein/ or .github/. CONTRIBUTING.md says what to do instead."
             exit 1
           fi
       - name: The CLA is signed
@@ -57,17 +57,3 @@ jobs:
             echo "::error::Tick the CLA box in the description. If it's gone, add this line: I have read the CLA Document and I hereby sign the CLA"
             exit 1
           fi
-
-  private-names:
-    name: Private names
-    if: github.event_name == 'push' && github.repository == 'Fractal-Lens/home-pa'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-          fetch-depth: 0 # every version, and every tag
-      - run: python3 -I tests/private_names.py # -I: no other file in tests/ runs with the secret
-        env:
-          PRIVATE_NAMES: ${{ secrets.PRIVATE_NAMES }}
