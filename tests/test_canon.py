@@ -1,7 +1,7 @@
 """Locked tests for skein.canon — House XML parsing, canonicalization, and hashing.
 
-Covers Skein 2.1 Step 1 & Claim 2 (exact byte form + method-labelled region fingerprints)
-and Viewport Layers Rule 8 (house XML rules; hostile text cannot open or close elements).
+Covers the exact byte form, method-labelled region fingerprints, and layer rule 8
+(house XML rules; hostile text cannot open or close elements).
 """
 
 import pytest

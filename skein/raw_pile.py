@@ -1,6 +1,6 @@
-"""Content-addressed raw text pile for removable payloads with an unbroken ledger chain.
+"""Keeps the words themselves apart from the ledger, so they can be erased.
 
-Implements ADR / Decision 7A (Promise P27):
+Implements ADR-018 (Promise P27):
 - Large/sensitive user text (`turn_committed` `player_input`/`emission`, and
   `tool_call` `inputs`/`result` serialized as canonical JSON) lives in the
   content-addressed `raw_pile` table keyed by `"sha256:raw-v1:<hex>"`.

@@ -1,13 +1,13 @@
-"""Skein 2.1 Flat PA Turn Engine — stateful prompt-and-reply harness.
+"""Runs one turn, from a person's message to the saved reply.
 
-Handles one clean loop per turn:
-1. Ingress trust boundary (normalize / reject without advancing ledger)
-2. Replay Sovereign Event Log -> SessionState (stateful history + milestones)
-3. Resolve Chronos & Morpheus time band (logging authorized `scene_change` on shifts)
-4. Assemble canonical P0-P4 viewport (frozen P0-P3 + moving P4 with history & input)
-5. Run Claim 2 Tripwire before any model call or reply
-6. Call NarratorSeat (or authored fallback line when offline)
-7. Append `turn_committed` with prompt, reply, and layer fingerprints to ledger
+The seven steps of `run_turn`:
+1. Check the message. A bad one is turned away, and the ledger doesn't move.
+2. Replay the event ledger -> SessionState (the history, the lists and the milestones).
+3. Find the Chronos & Morpheus time band, logging a `scene_change` if it shifted.
+4. Build the P0-P4 viewport: the frozen P0-P3, then P4 with the history and the message.
+5. Run the tripwire, before any model call or reply.
+6. Call the NarratorSeat, or use the cartridge's own fallback line when there isn't one.
+7. Save the turn at once: the message, the reply and each layer's fingerprint.
 """
 
 from __future__ import annotations
@@ -60,7 +60,7 @@ from skein.viewport import (
 
 
 class NarratorSeat(Protocol):
-    """Port for the reply-generating model seat (wired to OpenAI in Slice 3)."""
+    """Port for the reply-generating model seat (adapters/openai_seat.py connects it to OpenAI)."""
 
     def narrate(self, viewport: Viewport) -> str: ...
 
@@ -408,7 +408,7 @@ class _RecordingToolRegistry:
 
 
 class SkeinEngine:
-    """Flat, stateful PA prompt-and-reply harness built on Skein 2.1 layers."""
+    """Stateful prompt-and-reply harness built on the five viewport layers."""
 
     def __init__(
         self,
@@ -521,7 +521,7 @@ class SkeinEngine:
         - Refuses startup if `blueprint.xml` or `skein/kernel.py` content changed
           while its version stayed equal to the last version recorded in the ledger.
         - Logs `cartridge_release` / `harness_release` when versions were properly
-          bumped. Does not run inside `run_turn()` so Claim 2 Tripwire tests stay intact.
+          bumped. Does not run inside `run_turn()`, so the tripwire still halts on unlogged changes.
         """
         sid_clean = session_id.strip()
         if not sid_clean:
@@ -612,7 +612,7 @@ class SkeinEngine:
                 p2_children.append(copy.deepcopy(reg.element))
         p2 = make_element("p2", children=p2_children)
 
-        # P3: Active Morpheus time band ONLY (Claim 3: inactive bands never load).
+        # P3: Active Morpheus time band ONLY (inactive bands never load).
         band_obj = next(
             b for b in self.cartridge.bands if b.band_id == state.active_band_id
         )
@@ -856,7 +856,7 @@ class SkeinEngine:
             now_utc=ts_dt,
         )
 
-        # 5. Claim 2 Tripwire: verify P0-P3 before any model call or reply.
+        # 5. Tripwire: verify P0-P3 before any model call or reply.
         if prior_fps is not None:
             recent_events = [e for e in effective_entries if e.seq > prior_fp_seq]
             authorized = authorized_layers_from_events(recent_events)

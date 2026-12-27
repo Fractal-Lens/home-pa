@@ -1,4 +1,4 @@
-"""Thin runtime adapters around the pure Skein core."""
+"""The plugs that connect the harness to the outside: OpenAI, Google sign-in and `.env`."""
 
 from adapters.auth_base import (
     DEFAULT_AUTH_PROVIDER,

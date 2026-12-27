@@ -1,4 +1,4 @@
-"""Live local and world time tool using Python's built-in datetime and zoneinfo.
+"""Tells the time, at home or anywhere else in the world.
 
 Uses `zoneinfo.ZoneInfo` backed by the required `tzdata` IANA timezone database so
 all world zones (including Southern Hemisphere DST and half/quarter-hour offsets)

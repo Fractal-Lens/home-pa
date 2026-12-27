@@ -1,4 +1,4 @@
-"""Locked hardening tests from peer architectural reviews.
+"""Locked hardening tests.
 
 Covers:
 1. `__all__` export completeness and zero duplicates.
@@ -82,7 +82,7 @@ def test_error_hierarchy_splits_input_vs_integrity() -> None:
 
 
 def test_pythonhashseed_cross_process_golden_determinism() -> None:
-    # Cartridge pa_v1 1.9.1 (Block 18c: web_search and read_webpage tool lines removed; ADR-006 status line).
+    # Cartridge pa_v1 1.9.1 (web_search and read_webpage tool lines removed; ADR-006 status line).
     expected_frozen = (
         "sha256:c14n-v1:986930163c86a8cf3842251481c055c26e7f5703ce4f5aa099355c44fd25141b"
     )

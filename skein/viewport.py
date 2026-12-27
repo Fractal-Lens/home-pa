@@ -1,11 +1,20 @@
-"""P0-P4 Viewport assembly and Claim 2 Tripwire.
+"""Builds the whole prompt for one turn, and stops the turn if a frozen layer changed unlogged.
 
-Implements Skein Technical Note: Viewport Layers (Rules 1-8) and Skein 2.1 Step 2:
 - Fixed layer order: P0 (Kernel), P1 (Cartridge core), P2 (User), P3 (Session), P4 (Moving half)
 - Frozen half = P0-P3 (byte-stable between authorized ledger events)
 - Moving half = P4, ordered cold-to-hot for prompt-cache prefix stability:
   <recent_turns> (append-only completed history) -> <fields> -> <verdict> ->
   <turn_hash> (sliding per-turn integrity stamp) -> <player_input> (strictly last)
+
+The eight layer rules. Code, errors, tests and decisions cite them by number:
+1. The five layers keep fixed tags and a fixed order.
+2. Each frozen layer changes only on its own kind of logged event (ADR-026 has the exception).
+3. Address IDs, such as session IDs, never appear in text the harness builds.
+4. Safety rules live in P0, and a cartridge cannot touch it.
+5. Gated content never appears in P1.
+6. A field lives in one layer only.
+7. The person's new message is the last thing in P4, and never appears in P0-P3.
+8. Every layer is written in the one house XML format.
 """
 
 from __future__ import annotations
@@ -38,7 +47,7 @@ _EXPECTED_TAGS: dict[str, str] = {
 
 
 class ViewportInvariantError(SkeinIntegrityError, ValueError):
-    """Raised when a viewport violates one of the Viewport Layers rules."""
+    """Raised when a viewport violates one of the layer rules."""
 
 
 class TripwireError(SkeinIntegrityError):
@@ -155,7 +164,7 @@ def assemble_viewport(
     *,
     forbidden_ids: Iterable[str] = (),
 ) -> Viewport:
-    """Validate Viewport Layers Rules 1, 3, 6, 7, 8 and emit canonical bytes & fingerprints."""
+    """Validate layer rules 1, 3, 6, 7 and 8, and emit canonical bytes & fingerprints."""
     ordered = bundle.as_ordered_dict()
 
     # Rule 1: Fixed layer tags & order.
@@ -283,7 +292,7 @@ def verify_frozen_layers(
     current: Mapping[str, str],
     authorized_layers: frozenset[str],
 ) -> None:
-    """Claim 2 / Rule 2 Tripwire: halt before any reply if P0-P3 changed without authorization."""
+    """The tripwire (layer rule 2): halt before any reply if P0-P3 changed without authorization."""
     for layer_name in FROZEN_LAYERS:
         prev_fp = previous.get(layer_name)
         curr_fp = current.get(layer_name)

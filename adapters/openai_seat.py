@@ -1,10 +1,11 @@
-"""Stateless OpenAI Responses API adapter for Skein's NarratorSeat.
+"""Talks to OpenAI: sends the prompt, runs the tool calls, and returns the reply.
 
-SkeinLite is optimized for OpenAI; other providers or OpenRouter get their own
+This is Skein's NarratorSeat for OpenAI's Responses API, and it keeps no conversation of
+its own. SkeinLite is optimized for OpenAI; other providers or OpenRouter get their own
 seat files implementing NarratorSeat, each with its own caching rules.
 
-Zero third-party dependencies (stdlib urllib + json only) so `py app.py` and
-`py chat.py` run directly without extra packages:
+Zero third-party dependencies (stdlib urllib + json only) so `python app.py` and
+`python chat.py` run directly without extra packages:
 - Default model: `gpt-6-luna`
 - Configures Standard speed via `service_tier="default"` (overridable via
   `OPENAI_SERVICE_TIER`, overriding any project-level Fast default),

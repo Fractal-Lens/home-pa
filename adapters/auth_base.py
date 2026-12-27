@@ -1,10 +1,10 @@
-"""Pluggable authentication interface, identity model, session derivation, and token cache.
+"""What any sign-in service must provide, and how a person's private session ID is made.
 
-Implements Decision 8A (Promise P35):
+Implements ADR-019 (Promise P35):
 - `AuthProvider`: minimal plug-in interface (`verify(token) -> Identity`, raises on failure).
 - `Identity`: provider-agnostic verified identity (`provider`, `subject_id`, `email`, `email_verified`).
 - `InternetIdentityProvider`: placeholder provider that refuses startup cleanly until implemented.
-- `derive_identity_session_id`: keeps Firebase session IDs identical to Block 12C (HMAC of uid alone)
+- `derive_identity_session_id`: keeps Firebase session IDs as they were before plug-in sign-in (HMAC of uid alone)
   while prefixing non-Firebase providers with `"provider:subject_id"` so providers never collide.
 - `TokenCache`: thread-safe in-memory cache keyed strictly by SHA-256(token) (never raw tokens),
   expiring at the earlier of token expiry or 10 minutes, capped at 256 entries (oldest dropped first).
@@ -75,8 +75,8 @@ def hash_token_key(token: str) -> str:
 def derive_identity_session_id(identity: Identity, session_secret: str) -> str:
     """Derive a stable, opaque session ID from a verified `Identity`.
 
-    - Firebase (`provider == "firebase"`): HMAC-SHA256(SESSION_SECRET, subject_id) —
-      unchanged from Block 12C.
+    - Firebase (`provider == "firebase"`): HMAC-SHA256(SESSION_SECRET, subject_id),
+      unchanged since before plug-in sign-in.
     - Any other provider: HMAC-SHA256(SESSION_SECRET, f"{provider}:{subject_id}") so
       identities from different providers can never collide.
     """

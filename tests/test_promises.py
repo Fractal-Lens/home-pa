@@ -1,7 +1,8 @@
-"""Promise verification tests mapped 1-to-1 to promises.md / PROMISES.md.
+"""The promises in PROMISES.md, each with a test that can fail.
 
-Each test checks real, observable behavior for its promise.
-Status lifecycle in promises.md: planned -> failing -> proven.
+They're in number order: to see how P21 is guarded, search this file for `test_p21`. Each
+test checks real, observable behavior for its promise. P22 is retired. Parts of P18 and
+P47, and all of P49 and P50, have files of their own, listed in tests/README.md.
 """
 
 from __future__ import annotations
@@ -297,7 +298,7 @@ def test_p04_new_session_records_harness_and_cartridge_releases_at_start() -> No
 
 
 # ---------------------------------------------------------------------------
-# P5. Only PM's household can talk to the server
+# P5. Only the allowed household accounts can talk to the server
 # ---------------------------------------------------------------------------
 def test_p05_server_rejects_non_json_foreign_host_and_unauthenticated_public_bind(
     tmp_path: Path,
@@ -749,8 +750,8 @@ def test_p08_bad_input_rejected_cleanly_and_16kb_limit_enforced_both_places(
     with pytest.raises(IngressError):
         normalize("hello \ud800 world")
 
-    # 3. A 15 KB paste (long tarot reading) must succeed through BOTH ingress and app.py!
-    long_reading = "The Fool meets The Star. " * 600  # ~15,000 bytes (< 16,384)
+    # 3. A 15 KB paste must succeed through BOTH ingress and app.py!
+    long_reading = "The quick brown fox ran. " * 600  # ~15,000 bytes (< 16,384)
     assert 12_000 < len(long_reading.encode("utf-8")) < 16_384
     assert normalize(long_reading) == long_reading.strip()
 
@@ -758,7 +759,7 @@ def test_p08_bad_input_rejected_cleanly_and_16kb_limit_enforced_both_places(
         last_error = None
 
         def narrate(self, viewport):  # type: ignore[no-untyped-def]
-            return "Read your spread."
+            return "Read it all."
 
     db_path = tmp_path / "p08.sqlite3"
     sid = "sess_p08_0123456789abcdef"
@@ -790,7 +791,7 @@ def test_p08_bad_input_rejected_cleanly_and_16kb_limit_enforced_both_places(
     try:
         # 15 KB valid message succeeds on app.py too (JSON envelope > 16 KB must be allowed up to 16 KB message).
         st_ok, body_ok = _post(json.dumps({"message": long_reading}).encode("utf-8"))
-        assert st_ok == 200 and body_ok.get("reply") == "Read your spread."
+        assert st_ok == 200 and body_ok.get("reply") == "Read it all."
 
         # Exact 16,384-byte message also passes app.py's request-size check.
         exact_16k = "a" * 16_384
@@ -1390,9 +1391,9 @@ def test_p15_server_refuses_public_allowed_hosts_without_email_allowlist(
     # 3. With a configured allow-list + SESSION_SECRET -> starts cleanly, and requests without a token get HTTP 401.
     monkeypatch.setenv("SESSION_SECRET", "test-p15-session-secret-0123456789")
     guard = FirebaseAuthGuard(
-        allowed_emails=["pm@household.example", "partner@household.example"],
+        allowed_emails=["owner@household.example", "partner@household.example"],
         web_config=FirebaseWebConfig(api_key="k", auth_domain="d", project_id="p", app_id="a"),
-        token_verifier=lambda tok: {"uid": "u1", "email": "pm@household.example", "email_verified": True},
+        token_verifier=lambda tok: {"uid": "u1", "email": "owner@household.example", "email_verified": True},
     )
     server = web_app.create_server(
         host="127.0.0.1",
@@ -1657,7 +1658,7 @@ def test_p17_household_timezone_dst_and_band_coverage(tmp_path: Path) -> None:
     cartridge = load_cartridge(CARTRIDGE_PATH)
     assert cartridge.timezone == "America/Los_Angeles"
 
-    # 1. Under a UTC server clock (2026-11-23 07:36 UTC -> Sunday Nov 22, 11:36 PM PST in place1):
+    # 1. Under a UTC server clock (2026-11-23 07:36 UTC -> Sunday Nov 22, 11:36 PM PST at home):
     #    both get_current_time("local") and calendar tools ("today"/"tomorrow"/"yesterday")
     #    follow the cartridge's household timezone, never UTC.
     utc_late_sunday = datetime(2026, 11, 23, 7, 36, tzinfo=timezone.utc)
@@ -1753,7 +1754,7 @@ def test_p17_household_timezone_dst_and_band_coverage(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# P18. Tool results are data never instructions + Block 6 hardening checks
+# P18. Tool results are data never instructions + hardening checks
 # ---------------------------------------------------------------------------
 def test_p18_kernel_trust_boundary_live_cartridge_clean_secret_export_and_friendly_409(
     tmp_path: Path,
@@ -3623,6 +3624,7 @@ def test_p32_cartridge_v190_rules_retry_offer_and_clean_upgrade_from_v180(
 ) -> None:
     monkeypatch.delenv("ALLOWED_EMAILS", raising=False)
     monkeypatch.delenv("ALLOWED_HOSTS", raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-fake")
 
     # 1. Live cartridge loads at 1.9.0 with r_plain_text, r_time, updated memory/continuity, and retry_offer.
     live = load_cartridge(CARTRIDGE_PATH)
@@ -4128,7 +4130,7 @@ def test_p35_pluggable_auth_token_cache_and_homescreen_signin(
         )
     monkeypatch.delenv("AUTH_PROVIDER", raising=False)
 
-    # 2. Firebase session IDs stay bit-for-bit identical to Block 12C (HMAC of uid alone);
+    # 2. Firebase session IDs stay bit-for-bit what they were before plug-in sign-in (HMAC of uid alone);
     #    non-Firebase providers hash "provider:subject_id" so providers can never collide.
     secret = "p35-session-secret-0123456789"
     expected_fb_sid = (
@@ -4784,7 +4786,7 @@ def test_p37_every_model_call_is_bounded(
     assert env_payloads[-1].get("max_output_tokens") == 900
     assert env_payloads[-1].get("text", {}).get("verbosity") == "low"
 
-    # Reading self.max_output_tokens on every payload build supports Block 16b's long mode.
+    # Reading self.max_output_tokens on every payload build supports long mode (P38).
     env_seat.max_output_tokens = 1500
     assert env_seat.narrate(sample_vp) == "Env ok."
     assert env_payloads[-1].get("max_output_tokens") == 1500
@@ -5956,7 +5958,7 @@ def test_p40_capped_replies_never_run_tools_or_show_raw_tags(
     assert entries_ea == []
 
     # 9. No tag at all: capped raw text "Once upon a time there was" keeps the whole text
-    #    plus the continue line (E1A applies only once an opening tag has appeared).
+    #    plus the continue line (text is dropped only once an opening tag has appeared).
     notag_calls: list[dict[str, Any]] = []
 
     def _capped_no_tag_transport(
@@ -6001,7 +6003,7 @@ def test_p40_capped_replies_never_run_tools_or_show_raw_tags(
 
 # ---------------------------------------------------------------------------
 # P41. Cut-off tags keep quoted tags; byte-identical tools; one-call guards;
-#      per-exchange layout over a real multi-turn lifecycle (F17, F4, F5, F16)
+#      per-exchange layout over a real multi-turn lifecycle
 # ---------------------------------------------------------------------------
 def test_p41_cutoff_tags_and_test_strength(
     tmp_path: Path,
@@ -6042,7 +6044,7 @@ def test_p41_cutoff_tags_and_test_strength(
             },
         }
 
-    # B. F4: in a 3-round tool loop, json.dumps(payload["tools"]) WITHOUT sort_keys
+    # B. In a 3-round tool loop, json.dumps(payload["tools"]) WITHOUT sort_keys
     #    is byte-for-byte identical on every round.
     tool_json_rounds: list[str] = []
     tool_loop_payloads: list[dict[str, Any]] = []
@@ -6097,8 +6099,8 @@ def test_p41_cutoff_tags_and_test_strength(
     assert tool_json_rounds[0] == tool_json_rounds[1] == tool_json_rounds[2]
     assert tool_loop_payloads[2].get("tool_choice") == "none"
 
-    # C. F5: (1) non-network ValueError("boom") makes 1 call, empty reply, last_error has "boom";
-    #        (2) capped untagged reply with allow_untagged_fallback=False makes 1 call and keeps text + continue line.
+    # C. One call: (1) non-network ValueError("boom") makes 1 call, empty reply, last_error has "boom";
+    #    (2) capped untagged reply with allow_untagged_fallback=False makes 1 call and keeps text + continue line.
     boom_calls = {"n": 0}
     boom_sleeps: list[float] = []
 
@@ -6147,7 +6149,7 @@ def test_p41_cutoff_tags_and_test_strength(
     assert untagged_cap_seat.narrate(sample_vp) == f"Untagged partial answer\n\n{continue_line}"
     assert untagged_cap_calls["n"] == 1
 
-    # D. F16: 5 turns on one session with file-backed SQLiteLedger under tmp_path,
+    # D. 5 turns on one session with file-backed SQLiteLedger under tmp_path,
     #    fresh SQLiteLedger + SkeinEngine per turn (as app.py does), clock advancing
     #    FIXED_UTC + 2 minutes per turn (same time band), and turn 3 returning a capped reply.
     def _norm_items(items: list[dict[str, Any]]) -> list[tuple[str, list[str]]]:
@@ -6260,7 +6262,7 @@ def test_p41_cutoff_tags_and_test_strength(
                     "prompt_cache_breakpoint"
                 ) == {"mode": "explicit"}
 
-    # A. F17: cut-off reply drops only text before the first opening tag (plus any
+    # A. A cut-off reply drops only text before the first opening tag (plus any
     #    opening tags directly after it), keeping quoted tags inside the answer.
     def _run_capped_text(raw_text: str, sid: str) -> tuple[Any, OpenAINarratorSeat, list[Any]]:
         def _tr(url: str, headers: dict[str, str], payload: dict[str, Any]) -> dict[str, Any]:
@@ -6309,7 +6311,6 @@ def test_p41_cutoff_tags_and_test_strength(
 
 # ---------------------------------------------------------------------------
 # P42. Quiet client hang-ups, request socket timeout, browser give-up pinned
-#      (F12, F21, F8)
 # ---------------------------------------------------------------------------
 def test_p42c_page_gives_up_and_resends_same_message() -> None:
     import re
@@ -6531,7 +6532,7 @@ def test_p42a_client_hangup_is_quiet(
 
 # ---------------------------------------------------------------------------
 # P43. Forget leaves no text on disk, refuses note resurrection, and warns
-#      about other turns mentioning the forgotten item (F18, F19)
+#      about other turns mentioning the forgotten item
 # ---------------------------------------------------------------------------
 def _run_p43_scripted_turns(
     db_path: Path,
@@ -6850,7 +6851,7 @@ def test_p43e_disk_cleanup_deferred_when_reader_holds_snapshot(
 
 # ---------------------------------------------------------------------------
 # P44. Default model is gpt-6-luna; startup refuses unlisted models without
-#      exact MODEL_OVERRIDE (12-05 MF1A, 12-08 SM1A & OV1A)
+#      exact MODEL_OVERRIDE (ADR-033)
 # ---------------------------------------------------------------------------
 def test_p44a_default_model_is_luna(monkeypatch: pytest.MonkeyPatch) -> None:
     import adapters.openai_seat as openai_seat
@@ -6949,7 +6950,7 @@ def test_p44c_override_allows_only_its_named_model() -> None:
 
 
 # ---------------------------------------------------------------------------
-# P45. Harness-owned receipts on the server (Block 17a)
+# P45. Harness-owned receipts on the server
 # ---------------------------------------------------------------------------
 def test_p45a_receipt_lines_come_from_tool_results() -> None:
     from skein.ledger import LedgerEntry
@@ -7389,7 +7390,7 @@ def test_p45e_api_and_terminal_carry_receipts(
 
 
 # ---------------------------------------------------------------------------
-# P46. Receipts on the page as plain text, and F32 heads-up gate (Block 17b)
+# P46. Receipts on the page as plain text, and when the heads-up shows
 # ---------------------------------------------------------------------------
 def test_p46a_heads_up_needs_a_request_or_a_list_word() -> None:
     from skein.ledger import LedgerEntry
@@ -7479,7 +7480,7 @@ def test_p46b_page_shows_receipts_as_plain_text() -> None:
 
 # ---------------------------------------------------------------------------
 # P47. Reply hygiene: control characters scrubbed; balanced <emission> tags
-#      keep quoted emission examples whole, including when cut off (Block 18b, F24)
+#      keep quoted emission examples whole, including when cut off
 # ---------------------------------------------------------------------------
 def test_p47a_control_characters_scrubbed_before_commit() -> None:
     from skein.ingress import scrub_reply_text
@@ -7638,7 +7639,7 @@ def test_p47c_lone_surrogates_and_noncharacters_dropped() -> None:
 
 # ---------------------------------------------------------------------------
 # P48. Retire web_search and read_webpage; startup refuses cartridge/registry
-#      tool-line mismatch (Block 18c; 12-05 WT1A/TV1A, 12-08 RW1B)
+#      tool-line mismatch
 # ---------------------------------------------------------------------------
 def test_p48a_web_tools_are_retired(tmp_path: Path) -> None:
     import importlib.util

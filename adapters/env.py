@@ -1,4 +1,4 @@
-"""Minimal stdlib .env file loader (zero third-party dependencies)."""
+"""Reads the settings in a `.env` file, with nothing but the standard library."""
 
 from __future__ import annotations
 

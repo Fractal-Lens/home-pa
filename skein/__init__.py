@@ -1,4 +1,7 @@
-"""Skein 2.1 deterministic harness core (Python stdlib + tzdata)."""
+"""The harness: it keeps the record, builds every prompt and checks every change.
+
+Python's standard library plus tzdata. README.md in this folder says what each file does.
+"""
 
 from skein.canon import (
     HASH_METHOD,

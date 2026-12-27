@@ -1,8 +1,8 @@
-"""Minimal terminal prompt-and-reply runner for the Skein flat PA harness.
+"""The terminal chat: type a message, get a reply.
 
 Run with:
-    py chat.py
-    py chat.py --debug   (shows per-turn band, frozen hash, and token/cache stats)
+    python chat.py
+    python chat.py --debug   (shows per-turn band, frozen hash, and token/cache stats)
 
 Expects `OPENAI_API_KEY` in a local `.env` file or the environment (and
 optionally `OPENAI_MODEL`, defaulting to `gpt-6-luna`, and
@@ -53,7 +53,7 @@ def format_receipt_lines(receipts: Sequence[str]) -> str:
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Skein flat PA terminal chat")
+    parser = argparse.ArgumentParser(description="Skein terminal chat")
     parser.add_argument(
         "--model",
         default=None,

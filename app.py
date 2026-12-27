@@ -1,11 +1,11 @@
-"""Minimal web chat server for the Skein flat PA harness.
+"""The web app: it serves the page, checks who's asking, and hands each message to the harness.
 
-Run locally with:
-    py app.py
+Run it on your own computer with:
+    python app.py
 
 Opens at http://localhost:8000 and runs `SkeinEngine`,
 `cartridges/pa_v1/blueprint.xml`, `adapters/openai_seat.py`, and
-the `pa_chat.sqlite3` ledger database (`py chat.py` defaults to `pa_dev.sqlite3`).
+the `pa_chat.sqlite3` ledger database (`python chat.py` defaults to `pa_dev.sqlite3`).
 
 Security controls (Promise P5):
 - Enforces allowed `Host` headers (loopback by default + `ALLOWED_HOSTS` config).
@@ -738,7 +738,7 @@ def create_server(
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Skein flat PA local web chat")
+    parser = argparse.ArgumentParser(description="Skein local web chat")
     parser.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=8000, help="Bind port (default: 8000)")
     parser.add_argument(

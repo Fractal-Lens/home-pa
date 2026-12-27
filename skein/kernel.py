@@ -1,7 +1,7 @@
-"""Harness-owned P0 Kernel builder (Viewport Layers Rule 4).
+"""The harness's own safety rules: P0, the first layer of every prompt (layer rule 4).
 
-Rule 4: Safety rules live in P0. A cartridge adds meaning in P1 and has no way
-to edit P0. P0 is byte-identical for every cartridge run on one harness build.
+A cartridge adds meaning in P1 and has no way to edit P0. P0 is byte-identical for
+every cartridge run on one harness build.
 """
 
 from __future__ import annotations

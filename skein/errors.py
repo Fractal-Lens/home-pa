@@ -1,13 +1,14 @@
-"""Version constants and shared exception taxonomy for Skein.
+"""The two kinds of error, and the version constants.
 
-Separates recoverable bad-input rejections (`SkeinInputError`) from
-unrecoverable state/hash/invariant violations (`SkeinIntegrityError`).
+`SkeinInputError` is bad input: turn it away and carry on. `SkeinIntegrityError` means
+the record, a hash or a rule is broken: stop at once.
 """
 
 from __future__ import annotations
 
+# The design revision the ledger format follows, saved with every entry. It isn't the app's version.
 SKEIN_SPEC_VERSION = "2.1-draft-revB"
-PACKAGE_VERSION = "0.1.0"
+PACKAGE_VERSION = "0.2.0"
 
 
 class SkeinError(Exception):

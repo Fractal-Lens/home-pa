@@ -17,7 +17,7 @@ This guide puts Home Personal Assistant online for your household: one small Lin
 
 ## What you need
 
-- An **OpenAI API key** with billing turned on.
+- An **OpenAI API key** with billing turned on, and a **monthly spending limit**. On OpenAI's [limits page](https://platform.openai.com/settings/organization/limits), under **Spend**, choose **Edit spend limit** and set a hard limit, like $10. If anything ever goes wrong, a month can't cost much more than that.
 - A **Google account** for Google Cloud (the server) and Firebase (sign-in).
 - The **email addresses** of everyone who should be able to sign in. They must be Google accounts.
 - A **password manager** or another safe place for two secrets: your OpenAI key and the app's session secret.
@@ -45,7 +45,7 @@ Wherever you see one of these in angle brackets, replace it, brackets included. 
 | `<ip>` | The server's external IP address, like `203.0.113.7` | Step 1 |
 | `<address>` | The app's web address, like `203-0-113-7.sslip.io` or `pa.example.com` | Step 2 |
 | `<openai-key>` | Your OpenAI API key, starting `sk-` | What you need |
-| `<release>` | The release to install, like `v0.1.18c1`: the newest one on the repo's Releases page | Step 6 |
+| `<release>` | The release to install, like `v0.2.0`: the newest one on the repo's Releases page | Step 6 |
 | `<project>` | Your Firebase project ID | Step 7 |
 | `<api-key>` and `<app-id>` | Your Firebase web app's API key and App ID | Step 7 |
 | `<secret>` | A long random secret for `SESSION_SECRET` | Step 8 |
@@ -72,7 +72,7 @@ Wherever you see one of these in angle brackets, replace it, brackets included. 
 
 **Where:** a piece of paper or your notes.
 
-- **No domain?** Write `<ip>` with dashes instead of dots and add `.sslip.io`. `203.0.113.7` becomes `203-0-113-7.sslip.io`. That's your `<address>`, and it works right away.
+- **No domain?** Write `<ip>` with dashes instead of dots and add `.sslip.io`. `203.0.113.7` becomes `203-0-113-7.sslip.io`. That's your `<address>`, and it works right away. sslip.io is someone else's free service, so you're trusting whoever runs it to keep pointing that name at your server. A domain of your own is safer.
 - **Have a domain?** At your domain registrar, add an A record pointing a name like `pa.example.com` at `<ip>`. That name is your `<address>`.
 
 You'll check it from the server in step 3.
@@ -184,7 +184,7 @@ systemctl is-active caddy
 cd /opt
 ```
 
-- The app runs as its own user, `skein`, which can't log in and can't touch anything else on the machine.
+- The app runs as its own user, `skein`, which can't log in and has no admin rights.
 
 ```bash
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin skein
@@ -227,7 +227,7 @@ sudo rm -r /opt/skein-harness
 **Where:** Firebase console at https://console.firebase.google.com, then the Google Cloud console.
 
 1. **Create a project.** Its **Project ID** is your `<project>`.
-2. **Authentication:** click **Get started** if it's your first visit. Then, under **Sign-in method**, turn on **Google**, pick a project support email, and save.
+2. **Authentication:** click **Get started** if it's your first visit. Then, under **Sign-in method**, turn on **Google**, pick a project support email, and save. Leave every other sign-in method off.
 3. **Project settings → General → Your apps:** add a **Web app**. From the config it shows, write down `apiKey` as `<api-key>` and `appId` as `<app-id>`.
 4. **Authentication → Settings → Authorized domains:** add `<address>`.
 5. **Google Cloud console:** pick the Firebase project in the project menu at the top. Go to APIs & Services → Credentials, and open the OAuth client named **Web client (auto created by Google Service)**. Under **Authorized redirect URIs**, add this, then save:
@@ -546,6 +546,20 @@ ls -l /opt/skein-harness.new/pa_chat.sqlite3*
 
 **You should see:** the same files with the same sizes as the first listing.
 
+**If not:** the disk may be full. Nothing has changed yet, so delete the new folder, start the app again, and look at the free space. Once there's room, start again from part 2, so that the new folder gets the newest messages too.
+
+```bash
+sudo rm -r /opt/skein-harness.new
+```
+
+```bash
+sudo systemctl start skein
+```
+
+```bash
+df -h /
+```
+
 5. **Swap.** Replace `<date>` with today's date, like `2027-01-15`. `mv -T` refuses to run if that folder already exists, so a second update on the same day can't land inside the first one's folder. If it refuses, add the time to the date, like `2027-01-15-1430`.
 
 ```bash
@@ -565,6 +579,16 @@ sudo -u skein /opt/skein-harness/.venv/bin/python -c "import skein; print('ok')"
 ```
 
 **You should see:** `ok`.
+
+**If not:** see which folders you have. Don't use the roll-back steps until this says so.
+
+```bash
+ls -d /opt/skein-harness*
+```
+
+- **`/opt/skein-harness` and `/opt/skein-harness.new` are both there:** the swap didn't happen, and nothing has changed. Start part 5 again.
+- **`/opt/skein-harness` is missing:** only the first move ran. Run the second move again, then carry on.
+- **Only `/opt/skein-harness.new` is missing:** both moves ran, and the install failed. Run the `pip` line again, then the check. If it fails twice, roll back, as below.
 
 6. **Start and check.**
 
@@ -586,7 +610,13 @@ sudo -u skein git -C /opt/skein-harness describe --tags --exact-match
 
 - In the app, send `skein: diagnostic`, then `skein: notes`, then one normal message. Your lists should be intact, and the reply should come back. The cartridge version in the diagnostic changes only when a release changes the cartridge.
 
-**If not:** roll back, as below.
+**If not:** run part 5's `ls` line first. If `/opt/skein-harness` is missing, part 5's list says what to do. If it's there and `/opt/skein-harness.new` is too, the swap never happened, and this is still the old release. Delete the new folder and start again from part 2:
+
+```bash
+sudo rm -r /opt/skein-harness.new
+```
+
+Otherwise, roll back, as below.
 
 7. **Clean up** once part 6's checks pass. The backup from part 2 covers the old database copies.
 
@@ -636,10 +666,65 @@ sudo systemctl start skein
 
 4. Run part 6's checks again.
 
+5. The `failed-<date>` folder still holds a copy of your database and your `.env`. Keep it until you know what went wrong, then delete it.
+
+```bash
+sudo rm -r /opt/skein-harness.failed-<date>
+```
+
 If the release notes say the release changes the database, the old release can't read the new data. In item 2, restore the backup from part 2 in place of the `cp`, with `<file>` the backup's name in `/opt/skein-backups`, and expect to lose anything written since the backup:
 
 ```bash
 sudo install -o skein -g skein -m 600 /opt/skein-backups/<file> /opt/skein-harness.prev-<date>/pa_chat.sqlite3
+```
+
+### Bring your backup to a new server
+
+Use this if the server is gone, or when you move to another one. You need a backup you kept off the server (step 12), and your two secrets from your password manager.
+
+If the old server still runs, take a fresh backup there first. Do step 12 from `systemctl stop` through the `ok`, then its last part, **Keep a copy off the server**. Don't start that app again: anything written there after the backup won't come along.
+
+1. **Set up the new server** with steps 1 to 10, with three differences:
+   - In step 6, install the release the old server ran, or a newer one.
+   - In step 7, keep the same Firebase project. Do only items 4 and 5, with the new `<address>`. The page in item 3 still shows your `<api-key>` and `<app-id>`.
+   - In step 8, don't make a new secret. Use the old `<secret>`, because everyone's history is filed under it.
+2. **Upload the backup.** In the SSH window, choose **Upload file** and pick it. It lands in your home folder. `<file>` below is its name.
+3. **Put it in place.** Do this only on the new server: it deletes the empty database that step 10 made.
+
+```bash
+sudo systemctl stop skein
+```
+
+```bash
+sudo rm -f /opt/skein-harness/pa_chat.sqlite3*
+```
+
+```bash
+sudo install -o skein -g skein -m 600 ~/<file> /opt/skein-harness/pa_chat.sqlite3
+```
+
+```bash
+sudo systemctl start skein
+```
+
+```bash
+systemctl is-active skein
+```
+
+**You should see:** `active`.
+
+**If not:** read the app's reason with step 10's `journalctl` line. Your backup is safe either way: this only made a copy of it.
+
+4. **Check it.** Sign in at the new `<address>` and send `skein: notes`.
+
+**You should see:** your lists, as they were when the backup was made.
+
+**If not:** nothing is lost. If the lists are empty, either `SESSION_SECRET` isn't the old one or this is another Firebase project. Fix `.env` (step 8), restart the app, and check again.
+
+5. **Delete the uploaded copy** from your home folder.
+
+```bash
+rm ~/<file>
 ```
 
 ## Step 14. Day-to-day admin
@@ -674,7 +759,7 @@ sudo -u skein /opt/skein-harness/.venv/bin/python /opt/skein-harness/forget.py -
 sudo -u skein /opt/skein-harness/.venv/bin/python /opt/skein-harness/forget.py --db /opt/skein-harness/pa_chat.sqlite3 --session <session-id> --turn <n> --yes
 ```
 
-Backups taken before you forget something still hold it. Delete old backups if that matters to you.
+Backups taken before you forget something still hold it, and so can the `prev-<date>` and `failed-<date>` folders from step 13. Delete the old ones if that matters to you.
 
 - **Change who can sign in.** Edit `ALLOWED_EMAILS`, then restart.
 

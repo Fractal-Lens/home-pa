@@ -1,7 +1,7 @@
-"""Locked tests for skein.ledger — Sovereign Event Log, SQLiteLedger, and replay.
+"""Locked tests for skein.ledger — the event ledger, SQLiteLedger, and replay.
 
-Covers Skein 2.1 Part 8, Claim 1 (state is the ledger replayed; tampering caught),
-and authorized layer-change extraction for the Claim 2 Tripwire.
+Covers state as the ledger replayed, tampering caught, and authorized layer-change
+extraction for the tripwire.
 """
 
 from pathlib import Path

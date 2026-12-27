@@ -1,4 +1,4 @@
-"""Read-only local calendar lookup and date-math tools (stdlib calendar + datetime).
+"""Date math and month layouts. It never schedules anything.
 
 Strictly read-only utilities: month layouts, day-of-week lookups, day counts
 between dates, and date offsets. No scheduling, events, alarms, or reminders.

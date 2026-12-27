@@ -1,4 +1,4 @@
-"""Single source of truth for Skein P0-P4 viewport layer names."""
+"""The names of the five layers, P0 to P4, in one place."""
 
 from __future__ import annotations
 

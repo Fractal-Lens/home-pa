@@ -1,6 +1,6 @@
-"""Sovereign Event Log (append-only hash-chained ledger) and deterministic replay.
+"""The record: every turn and every change, saved in order and never edited.
 
-Implements Skein 2.1 Part 8 & Claim 1:
+What the app knows is this ledger, replayed. It's append-only and hash-chained:
 - Storage is SQLite (`SQLiteLedger` with append-only triggers); the `LedgerStore`
   protocol remains as the storage seam if the backend ever changes.
 - Records explicit `hash_recipe` metadata (`canon`, `ledger`, `spec`) on entries so
@@ -31,7 +31,7 @@ from skein.raw_pile import (
 GENESIS_HASH = "sha256:genesis"
 LEDGER_HASH_METHOD = "sha256:ledger-v1"
 
-# Maps the primary frozen layer owned by each event type (Viewport Rule 2).
+# Maps the primary frozen layer owned by each event type (layer rule 2).
 EVENT_LAYER_AUTHORITY: dict[str, str] = {
     "harness_release": LAYER_P0,
     "cartridge_release": LAYER_P1,
@@ -69,7 +69,7 @@ class LedgerVersionMismatchError(SkeinIntegrityError):
 
 @dataclass(frozen=True)
 class LedgerEntry:
-    """One immutable entry in the Sovereign Event Log."""
+    """One immutable entry in the event ledger."""
 
     session_id: str
     seq: int
@@ -83,7 +83,7 @@ class LedgerEntry:
 
 
 class LedgerStore(Protocol):
-    """Storage seam for the Sovereign Event Log (backed by SQLite)."""
+    """Storage seam for the event ledger (backed by SQLite)."""
 
     def append(
         self,

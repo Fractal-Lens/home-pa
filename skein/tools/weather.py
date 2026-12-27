@@ -1,4 +1,4 @@
-"""Free, keyless live weather tool backed by Open-Meteo geocoding + forecast APIs."""
+"""Fetches the weather and the forecast from Open-Meteo. It needs no key."""
 
 from __future__ import annotations
 

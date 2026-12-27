@@ -8,6 +8,48 @@ Everyone in the house signs in with Google and gets their own chat. It keeps you
 
 My household has used it since late November 2026, on one small cloud server. It's young software, built test-first: every promise it makes has a test that can fail. Licensed under Apache-2.0.
 
+<p><img src="web/sample-chat.png" width="560" alt="A sample chat. Under the first reply, two grey lines say what was saved. The second reply says it crossed eggs off the list, and a red line under it says nothing was actually saved."></p>
+
+*A sample chat, with scripted replies. The small lines are receipts, written by the app and not the model. The grey ones say what was saved. The red one shows up when a reply sounds like a change and nothing was saved.*
+
+## What happens to one message
+
+The yellow box is the model. Everything else is plain Python.
+
+```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 300, "rankSpacing": 26, "nodeSpacing": 26}}}%%
+flowchart TD
+    you(["You: add oat milk to groceries"])
+    check["<b>Check it</b><br/>Is this person allowed in?<br/>Is the text clean?"]
+    replay["<b>Replay the ledger</b><br/>It gives the chat so far,<br/>and the lists"]
+    build["<b>Build the prompt</b><br/>Five layers. Stop if a fixed one<br/>changed for no logged reason"]
+    model["<b>Ask the model</b><br/>It writes a reply,<br/>and can ask for tools"]
+    tools["<b>Run the tools</b><br/>Lists, weather,<br/>headlines, dates"]
+    save["<b>Save the turn</b><br/>All of it at once,<br/>or none of it"]
+    reply(["The reply, with its receipt<br/>Saved to groceries: oat milk"])
+    you --> check --> replay --> build --> model --> save --> reply
+    model <--> tools
+    classDef model fill:#ffd866,stroke:#8a6d00,color:#1f1e1c
+    class model model
+```
+
+The [`skein/`](skein/) page goes through it step by step, with the file that does each one.
+
+## Where to look
+
+| Click | What you'll find |
+| --- | --- |
+| [`skein/`](skein/) | **The harness.** It keeps the record, builds every prompt and checks every change. |
+| [`cartridges/`](cartridges/) | **The assistant's character,** in one short file: persona, rules, tools and times of day. |
+| [`adapters/`](adapters/) | **The plugs to the outside:** OpenAI and Google sign-in. |
+| [`app.py`](app.py), [`web/`](web/) | **The web server and the page** people chat on. [`chat.py`](chat.py) is a chat in the terminal. |
+| [`tests/`](tests/) | **More than 300 tests.** They need no key and no network. |
+| [PROMISES.md](PROMISES.md) | **What it guarantees,** each with the test that guards it. |
+| [DECISIONS.md](DECISIONS.md) | **Why it's built this way,** including what I tried and dropped. |
+| [AGENTS.md](AGENTS.md) | **Pointing a review bot at this?** That page is for it: the map, the rules that must hold, and the odd-looking things that are on purpose. |
+
+Each of those folders opens with a short page of its own. [Words this repo uses](#words-this-repo-uses) explains the names.
+
 ## Why I built it
 
 I wanted to see what happens when the harness, not the model, holds the state.
@@ -52,6 +94,14 @@ Put your key in place of `<your-openai-key>` first. That opens a chat in your te
 
 For the web version, run `python app.py` and open http://127.0.0.1:8000. On your own computer, sign-in is off, it runs as a single user, and it keeps its history in `pa_chat.sqlite3`.
 
+**To use another OpenAI model,** put its exact name in both `OPENAI_MODEL` and `MODEL_OVERRIDE` in `.env`. The app refuses to start on a model that isn't on its small-model list unless you do.
+
+**No key yet?** After the first two lines, run the tests instead. They need no key and call no model:
+
+```bash
+pip install -e ".[dev]" && python -m pytest -q
+```
+
 ## Put it online for your household
 
 Follow **[LAUNCH_GUIDE.md](LAUNCH_GUIDE.md)**. It's the setup my household runs: one small Linux server, Caddy for HTTPS, Google sign-in through Firebase, and a list of the email addresses allowed in. Every step tells you what to paste and what you should see.
@@ -69,10 +119,34 @@ Follow **[LAUNCH_GUIDE.md](LAUNCH_GUIDE.md)**. It's the setup my household runs:
 
 - **The same well-ordered prompt every turn.** It's built in five layers. The stable part (rules, persona, the person and the part of the day) changes only through logged events, and finished turns are only ever added to, never rewritten, so the provider can cache both. Lately, 82 to 88% of the input comes from cache.
 - **An append-only ledger.** Every turn is written to a hash-chained SQLite record. History and lists are rebuilt from it, so what the app knows is exactly what happened.
-- **Small and plain.** The core is the Python standard library plus `tzdata`. No database server, no web framework, no other runtime packages.
+- **Small and plain.** The core is the Python standard library plus `tzdata`. No database server, no web framework, no other runtime packages. The web server is Python's own `ThreadingHTTPServer`, on purpose: it sits behind Caddy and serves one household.
 - **Promises with tests.** Every guarantee is listed in [PROMISES.md](PROMISES.md) with the test that guards it. Every design decision, including the ones I reversed, is in [DECISIONS.md](DECISIONS.md).
 - **Small models only.** It refuses to start on a model that isn't on its small-model list, unless you name one on purpose.
-- **Design notes stay internal.** Comments in the code cite my design notes by number ("Claim 3", "Rule 2" and so on). Those notes aren't published. The code, the tests, PROMISES.md and DECISIONS.md are the public record.
+
+### Words this repo uses
+
+The code has a few names of its own. This is what they mean.
+
+| Word | What it means |
+| --- | --- |
+| **Harness** | The code in `skein/`. It keeps the record, builds every prompt and checks every change. |
+| **App** | Everything around the harness: `app.py` (the web server), `chat.py` (the terminal chat), `adapters/` (OpenAI and Google sign-in), `web/` (the page) and the cartridge. |
+| **Cartridge** | The one file that makes the harness this assistant: its persona, rules, tool list and times of day. It's `cartridges/pa_v1/blueprint.xml`. |
+| **Seat** | A place where a model plugs in. This app has one, the **Narrator**, which writes the replies. |
+| **Viewport** | The whole prompt for one turn, built fresh each time in five layers, P0 to P4: the harness's safety rules, the cartridge's persona and rules, the person, the part of the day, and last the conversation with the new message. |
+| **Layer rules** | Eight rules every viewport follows. They're listed at the top of `skein/viewport.py`, and the code cites them by number. |
+| **Frozen half, moving half** | P0 to P3, which stay the same to the byte until a logged event changes them, and P4, which grows with every turn. |
+| **Tripwire** | The check that stops a turn if the frozen half changed without a logged event. |
+| **Gated region** | A piece of a cartridge that stays out of the prompt until a logged event, a **milestone**, unlocks it. |
+| **Time band** | A part of the day with its own tone. In the code, `Chronos` is the UTC clock and `Morpheus` is the schedule of bands. |
+| **Ledger** | The append-only record in SQLite. Each entry carries the hash of the one before it. |
+| **Raw pile** | The table that holds the words themselves, apart from the ledger, so that they can be erased without breaking the record. |
+| **Receipt** | The line under a reply that says what was saved. The harness writes it from the ledger. |
+| **Emission** | The part of the model's answer that's meant for you. The model puts it inside `<emission>` tags. |
+| **House XML** | The one strict way this code writes XML, so that the same content always gives the same bytes and the same fingerprint. |
+| **P1 to P50** | The promises in PROMISES.md. (The layers P0 to P4 share the letter. "Layer" or "viewport" nearby means the layer.) |
+| **ADR-001 and up** | The decisions in DECISIONS.md. |
+| **Locked test** | A test that guards a promise. It's never edited just to make new code pass. |
 
 ## Bring your own model or storage
 
@@ -138,6 +212,12 @@ python forget.py --db pa_chat.sqlite3 --session <session-id> --find "some phrase
 
 That finds the turn. Run it again with `--turn <n>` in place of `--find` to see what forgetting it would change, then add `--yes` to erase it. Erased text replays as `[removed]`, and the hash chain stays whole. It refuses a turn whose forgetting would bring back something you removed, and tells you which turn to forget first.
 
+```bash
+python export_codebase.py --output CODEBASE_SNAPSHOT.md
+```
+
+That writes the whole repo into one Markdown file, for an AI model to review. It stops if it finds something that looks like a key.
+
 ### Home-screen sign-in
 
 Opened from a phone's home screen, Google sign-in uses a redirect instead of a pop-up. On your own address, that needs three things, and the launch guide's steps 7, 8 and 9 set them up:
@@ -150,7 +230,7 @@ Opened from a phone's home screen, Google sign-in uses a redirect instead of a p
 
 ## Under the hood: a testbed for Skein
 
-Home Personal Assistant is the first app built on **SkeinLite**, the light edition of **Skein Harness**. SkeinLite keeps the rules tight: at most two model seats, small or local models only, and one pass per turn. An app plugs in as a **cartridge**, a single file holding its persona, rules and tool list, and the harness checks that file's fingerprint every time it starts.
+Home Personal Assistant is the first app built on **SkeinLite**, the light edition of **SkeinCore**, the full version, which isn't public. SkeinLite keeps the rules tight: at most two model seats, small or local models only, and one pass per turn. An app plugs in as a **cartridge**, a single file holding its persona, rules and tool list, and the harness checks that file's fingerprint every time it starts.
 
 A household is a great proving ground. People come back every day, they notice when the assistant forgets or makes something up, and privacy between them matters. Memory, saving, time, who's talking: the harness has to get every one of those right, not the model. That's what Skein is built to show.
 
@@ -185,6 +265,7 @@ None of these are built yet. If any of them sound like your kind of project, ope
 
 - **One reply at a time for the whole household.** If two people send a message at the same moment, the second waits for the first reply. Per-person queues are planned.
 - **Sign-in problems aren't explained well yet.** If the server can't reach Google, the page says your sign-in is invalid or expired. If an account isn't allowed in, the page doesn't say which account it was. Reload the page to try again, and check that `ALLOWED_EMAILS` has the account's exact address.
+- **The red "nothing was saved" line goes by the reply's wording,** so it can miss an unusual claim. Trust the receipt: if there isn't one, nothing was saved.
 - **Relative days in a note go stale.** A note that says "dentist tomorrow" still says tomorrow next week, because the assistant isn't told when it was saved. Put the date in the note.
 - **Three checks for cartridge authors aren't finished.** The core doesn't yet refuse a region gated in layer P3, and unlocking one stops the next turn. The check that keeps a gated region's text out of the persona layer can miss text with `&`, `<` or `>`, and can wrongly refuse a very short region. And renaming a time band in a cartridge upgrade makes `skein: diagnostic` fail for each person until they send a message. The bundled cartridge has no gated regions and renames nothing, so this only matters if you write your own.
 
@@ -193,5 +274,7 @@ None of these are built yet. If any of them sound like your kind of project, ope
 Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
 
 Contributions are welcome under a short [contributor license agreement](CLA.md): you keep your copyright. Start with [CONTRIBUTING.md](CONTRIBUTING.md). To report a security problem, see [SECURITY.md](SECURITY.md).
+
+Weather data comes from [Open-Meteo](https://open-meteo.com/) (CC BY 4.0), whose free service is for non-commercial use. Headlines come from Google News, whose terms allow personal use. To run this for a business, swap in other sources.
 
 Designed and specified by Fractal-Lens. The code was drafted by AI coding models under my direction, test-first, and every change was reviewed before it merged.

@@ -1,6 +1,6 @@
-"""Locked tests for skein.viewport — P0-P4 viewport assembly and Claim 2 Tripwire.
+"""Locked tests for skein.viewport — P0-P4 viewport assembly and the tripwire.
 
-Covers Viewport Layers Rules 1-8 and Skein 2.1 Step 2 / Claim 2.
+Covers the layer rules listed at the top of skein/viewport.py.
 """
 
 import pytest
@@ -78,7 +78,7 @@ def test_fixed_layer_order_and_both_halves_parse_as_house_xml() -> None:
 
     moving_doc = parse(vp.moving_half)
     assert moving_doc.tag == "p4"
-    # Rule 7: player_input is strictly last inside P4.
+    # Layer rule 7: player_input is strictly last inside P4.
     assert moving_doc[-1].tag == "player_input"
 
 
@@ -109,7 +109,7 @@ def test_rule_3_rejects_address_ids_leaked_into_any_layer() -> None:
 
 def test_rule_6_rejects_duplicate_field_across_layers() -> None:
     layers = _sample_layers()
-    # temperature_unit already exists in P2; duplicating it in P4 violates Rule 6.
+    # temperature_unit already exists in P2; duplicating it in P4 violates layer rule 6.
     layers.p4.insert(0, make_element("field", text="celsius", attrib={"name": "temperature_unit"}))
 
     with pytest.raises(ViewportInvariantError, match="Rule 6"):

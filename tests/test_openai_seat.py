@@ -1,7 +1,7 @@
 """Locked unit tests for adapters.openai_seat and adapters.env.
 
 Runs 100% offline via injected mock HTTP transport; verifies:
-- Default model (`gpt-6.1-terra`) and request parameters (`service_tier="default"`,
+- Default model (`gpt-6-luna`) and request parameters (`service_tier="default"`,
   `reasoning={"effort": "low"}` with no summary, `text={"verbosity": "medium"}`)
 - Exact P0-P3 / P4 wire mapping, `store: false`, `prompt_cache_key`, `<emission>`
   extraction, bounded retries, and usage/cache telemetry
@@ -32,7 +32,7 @@ def test_missing_api_key_raises_clear_error(monkeypatch: pytest.MonkeyPatch) -> 
 
 
 def test_extract_emission_pulls_inner_text_and_rejects_untagged() -> None:
-    assert extract_emission("scratch\n<emission>Hello PM!</emission>\ntrailing") == "Hello PM!"
+    assert extract_emission("scratch\n<emission>Hello there!</emission>\ntrailing") == "Hello there!"
     assert extract_emission("No tags here.") is None
     assert extract_emission("<emission>   </emission>") is None
 

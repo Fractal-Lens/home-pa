@@ -1,4 +1,4 @@
-"""P47d-P47g: a reply never shows a damaged or leftover wrapper tag (F55, F37).
+"""P47d-P47g: a reply never shows a damaged or leftover wrapper tag.
 
 The model sometimes damages the tag that wraps its reply ("<emissionHello</emission>")
 or leaves half of it behind. Saved replies feed the next turn's history, so one bad
@@ -27,10 +27,10 @@ CONTINUE_LINE = '(I stopped there — say "continue" for more.)'
 SESSION = "sess_p47_stray_tags_0123456789"
 
 DAMAGED = [
-    # F55: the opening tag has lost its ">" (the PM's photo, 2026-12-23).
+    # The opening tag has lost its ">" (seen in a real reply, 2026-12-23).
     (
-        "<emissionTotally fair. We can keep it casual and concise.</emission>",
-        "Totally fair. We can keep it casual and concise.",
+        "<emissionSure thing. Here are three ideas for dinner.</emission>",
+        "Sure thing. Here are three ideas for dinner.",
     ),
     ("<emissionword</emission>", "word"),
     ("<emission\nLine one.\nLine two.\n</emission>", "Line one.\nLine two."),
@@ -44,7 +44,7 @@ DAMAGED = [
     ("<emission>Hello.</emission", "Hello."),
     ("<emission>Hello.", "Hello."),
     ("Hello.</emission>", "Hello."),
-    # F37: a stray </em>.
+    # A stray </em>.
     ("<emission>Hello there.</em></emission>", "Hello there."),
     ("<em>Hello there.</em></emission>", "Hello there."),
     ("Hello there. </em>", "Hello there."),
@@ -164,14 +164,14 @@ def test_p47g_a_reply_saved_damaged_is_shown_and_sent_clean_and_stays_as_saved(
     tmp_path: Path,
 ) -> None:
     db = tmp_path / "p47g.sqlite3"
-    damaged = "<emissionGot it, short and friendly.</emission>"
+    damaged = "<emissionSoup is quick on a weeknight.</emission>"
     ledger = SQLiteLedger(db)
     sent: list[dict[str, Any]] = []
     try:
         ledger.append(
             SESSION,
             "turn_committed",
-            {"player_input": "keep it short", "emission": damaged, "message_id": "msg-p47g-1"},
+            {"player_input": "any dinner ideas?", "emission": damaged, "message_id": "msg-p47g-1"},
             chronos_ts="2026-12-23T18:50:00Z",
         )
         engine = SkeinEngine(
@@ -180,17 +180,17 @@ def test_p47g_a_reply_saved_damaged_is_shown_and_sent_clean_and_stays_as_saved(
             narrator_seat=_seat([_response("<emission>Sure.</emission>")], sent),
         )
         # The next turn's prompt holds the old reply without its tags.
-        out = engine.run_turn(SESSION, "so lets see", now_utc=FIXED_UTC)
+        out = engine.run_turn(SESSION, "tell me more", now_utc=FIXED_UTC)
         assert out.emission == "Sure."
         history = json.dumps(sent[0]["input"][1:])
-        assert "Got it, short and friendly." in history
+        assert "Soup is quick on a weeknight." in history
         assert "emission" not in history
 
         # A resend of the old message returns the clean text, with no model call.
         again = engine.run_turn(
-            SESSION, "keep it short", now_utc=FIXED_UTC, message_id="msg-p47g-1"
+            SESSION, "any dinner ideas?", now_utc=FIXED_UTC, message_id="msg-p47g-1"
         )
-        assert again.emission == "Got it, short and friendly."
+        assert again.emission == "Soup is quick on a weeknight."
         assert len(sent) == 1
 
         # The ledger is append-only: the saved record itself never changes.
@@ -219,7 +219,7 @@ def test_p47g_a_reply_saved_damaged_is_shown_and_sent_clean_and_stays_as_saved(
         conn.close()
         assert resp.status == 200
         replies = [m["text"] for m in body["messages"] if m["role"] == "assistant"]
-        assert replies == ["Got it, short and friendly.", "Sure."]
+        assert replies == ["Soup is quick on a weeknight.", "Sure."]
     finally:
         server.shutdown()
         server.server_close()

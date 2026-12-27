@@ -1,4 +1,4 @@
-"""Ledger-backed notes and lists helpers and tool schemas (Promise P6 / P26).
+"""Lists and notes: save an item, read it back, cross it off (P6, P26).
 
 Lists live strictly in the append-only SQLite ledger (`save_note` and
 `remove_note` `tool_call` events, plus legacy `notes_import` events) and are
