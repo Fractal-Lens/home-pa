@@ -1,6 +1,6 @@
 # Promise Index (P1–P50)
 
-Every behavioral promise in SkeinLite is guarded by a real automated test in [`tests/`](tests/), most of them in [`tests/test_promises.py`](tests/test_promises.py).
+These are the promises I make about how the app behaves. Each one has an automated test behind it in [`tests/`](tests/), most of them in [`tests/test_promises.py`](tests/test_promises.py), so if I break one, a test should fail.
 
 **At a glance**
 

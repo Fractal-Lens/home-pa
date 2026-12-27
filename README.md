@@ -277,4 +277,4 @@ Contributions are welcome under a short [contributor license agreement](CLA.md):
 
 Weather data comes from [Open-Meteo](https://open-meteo.com/) (CC BY 4.0), whose free service is for non-commercial use. Headlines come from Google News, whose terms allow personal use. To run this for a business, swap in other sources.
 
-Designed and specified by Fractal-Lens. The code was drafted by AI coding models under my direction, test-first, and every change was reviewed before it merged.
+Designed and specified by me, Fractal-Lens. AI coding models drafted the code under my direction, test-first, and every change was reviewed before it merged.

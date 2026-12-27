@@ -95,3 +95,4 @@ README.md lists the known gaps, near its end. Report one only if it's worse than
 - Never commit `.env`, a `.sqlite3` file or `CODEBASE_SNAPSHOT.md`, and never try things out on `pa_chat.sqlite3`, the web app's database.
 - Use made-up names in examples and test data: person1, person2, place1, and addresses at `example.com`.
 - A new file goes on its folder's page too. `tests/test_docs.py` checks.
+- Don't rewrite an entry in DECISIONS.md. Add a dated status line to it, or a new entry with the next number.
