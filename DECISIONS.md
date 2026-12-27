@@ -1,27 +1,31 @@
-# Architectural Decision Ledger (SkeinLite)
+# Decisions
 
-> **Ledger Rules**
-> - **Append-only:** Never delete historical entries. (Once, before this repo went public in December 2026, private shorthand in the entries became plain words and ADR-035 was shortened. No decision changed.)
-> - **Status updates:** Only append new numbered decisions (`ADR-NNN`) or append a dated status update line to an existing entry.
-> - **Allowed statuses:** `Pending` (open question, not yet decided), `Decided` (agreed, not built yet), `Achieved` (built; the work it called for has landed), `Active` (a standing rule in force, with nothing to build), `Superseded` (replaced by a later ADR, named in a status line), `Rejected` (considered and turned down).
-> - **Current status:** An ADR's current status is its latest dated status line, not the first Status line.
-> - **Read-before-change:** Always read `DECISIONS.md` before changing storage, hosting, auth, model configuration, or viewport layer behavior.
->
-> **New here?** These shape everything else:
-> - **ADR-002:** one SQLite file on one small server.
-> - **ADR-018:** the words are kept apart from the record, so they can be erased.
-> - **ADR-021:** lists come only from the record.
-> - **ADR-029:** each finished exchange is sent as its own message, so the provider's cache can reuse it.
-> - **ADR-031:** the model asks for a change, and the code makes it.
-> - **ADR-033:** small models only, and never more than two.
-> - **ADR-036:** outside connectors are welcome, and the core stays closed.
+The choices behind this app, oldest first: what I picked, why, and what it costs. Each entry is an **ADR**, short for architecture decision record.
+
+**New here?** These shape everything else:
+
+- **ADR-002:** one SQLite file on one small server.
+- **ADR-018:** the words are kept apart from the record, so they can be erased.
+- **ADR-021:** lists come only from the record.
+- **ADR-029:** each finished exchange is sent as its own message, so the provider's cache can reuse it.
+- **ADR-031:** the model asks for a change, and the code makes it.
+- **ADR-033:** small models only, and never more than two.
+- **ADR-036:** outside connectors are welcome, and the core stays closed.
+
+**How to read an entry**
+
+- **The last dated status line is the one that counts.** I don't delete entries. When I change my mind, I add a line.
+- **What a status means:** `Pending` is still an open question. `Decided` is settled, and not built yet. `Achieved` is built. `Active` is a standing rule, with nothing to build. `Superseded` was replaced by a later entry. `Rejected` is something I looked at and turned down.
+- I went over the wording once, before this repo went public in December 2026. No decision changed.
+
+Planning a change to storage, hosting, sign-in, the model settings or how the prompt is built? Please read the entries about it first.
 
 ---
 
 ## ADR-001 — Firestore Ledger & Serverless Hosting (Cloud Run / Cloud Functions)
 - **Date:** 2026-11-23
 - **Status:** `Rejected` (superseded by ADR-002)
-- **Summary:** Early plan to move the ledger into Firebase Firestore (`adapters/firestore_ledger.py`, `firestore.rules`) on a serverless host. Dropped because single-household SQLite is simpler, avoids per-read replay billing, eliminates Firestore security-rule exposure, and requires a persistent local disk. Never re-introduce Firestore, another database, an ORM, Cloud Run, Cloud Functions, or container setups without asking first.
+- **Summary:** My early plan was to move the ledger into Firebase Firestore (`adapters/firestore_ledger.py`, `firestore.rules`) on a serverless host. I dropped it because single-household SQLite is simpler, avoids per-read replay billing, eliminates Firestore security-rule exposure, and requires a persistent local disk. None of these comes back without a new entry here: Firestore, another database, an ORM, Cloud Run, Cloud Functions or containers.
 - **Status update (2026-12-25):** Stands for the core and the app as shipped. Stores built outside the core as connectors are welcome under ADR-036.
 
 ---
@@ -29,15 +33,15 @@
 ## ADR-002 — SQLite on a Single Compute Engine e2-micro VM
 - **Date:** 2026-11-23
 - **Status:** `Active` (code achieved; VM deploy & backups pending in ADR-011)
-- **Summary:** *(Preserves original `2026-11-23 — SQLite on a Compute Engine e2-micro` decision.)* SkeinLite stays on a single local SQLite file (`pa_chat.sqlite3`) holding both the append-only hash-chained ledger (`ledger_entries`, `ledger_idempotency`) and the disposable, per-session `pa_notes` projection (rebuilt from the ledger on startup and synced on commit, with atomic in-memory staging so failed turns never mutate history or notes). Hosted on a single always-on Google Compute Engine `e2-micro` VM binding `127.0.0.1:8000` behind Caddy (HTTPS) and managed by `systemd`. App code stays portable to any small Linux server; only `deploy/` and backup upload scripts may reference Google services.
+- **Summary:** SkeinLite stays on a single local SQLite file (`pa_chat.sqlite3`) holding both the append-only hash-chained ledger (`ledger_entries`, `ledger_idempotency`) and the disposable, per-session `pa_notes` projection (rebuilt from the ledger on startup and synced on commit, with atomic in-memory staging so failed turns never mutate history or notes). Hosted on a single always-on Google Compute Engine `e2-micro` VM binding `127.0.0.1:8000` behind Caddy (HTTPS) and managed by `systemd`. App code stays portable to any small Linux server; only `deploy/` and backup upload scripts may reference Google services.
 - **Status update (2026-11-26):** `pa_notes` projection superseded by ADR-021 on 2026-11-26; payload storage extended by ADR-018 and separate dev database by ADR-016.
 
 ---
 
-## ADR-003 — Generalized Personal Assistant Scope & Scheduling Scrub
+## ADR-003 — A General Household Assistant, With No Scheduling
 - **Date:** 2026-11-23
 - **Status:** `Achieved`
-- **Summary:** SkeinLite is strictly a generalized household Personal Assistant. All legacy scheduling, booking, and intake assistant fixtures were scrubbed across the codebase and test suite, and calendar tools (`get_month_calendar`, `date_info`, `days_between`, `offset_date`) remain strictly read-only date math and month layouts (never event scheduling, alarms, or reminders).
+- **Summary:** This is a general household assistant. I took out everything left over from an earlier scheduling, booking and intake assistant, in the code and in the tests. The calendar tools (`get_month_calendar`, `date_info`, `days_between`, `offset_date`) only do date math and show month layouts. They never schedule events, set alarms or send reminders.
 
 ---
 
@@ -47,7 +51,7 @@
 - **Summary:** `adapters/openai_seat.py` defaults to `gpt-6.1-terra`, `service_tier="default"` (Standard speed, overridable via `OPENAI_SERVICE_TIER`, overriding any project-level Fast default), `reasoning={"effort": "low"}` (no summary), `text={"verbosity": "medium"}`, and stateless `store: false` with refusal handling, empty/untagged live-reply guards, `<em>` shorthand unwrapping, and `Retry-After` / exponential backoff.
 - **Status update (2026-11-26):** Emission-tag retry behavior superseded by ADR-014 on 2026-11-26; OpenAI request packaging and explicit prompt caching updated by ADR-020 on 2026-11-26.
 - **Status update (2026-11-30):** Verbosity, output cap, timeout and timeout-retry behavior updated by ADR-027 on 2026-11-30.
-- **Status update (2026-12-01):** Production runs `gpt-6-luna` via `OPENAI_MODEL` in the server `.env` since 2026-12-01 (decided 2026-11-27 after hand testing); the code default stays `gpt-6.1-terra` until a later ADR changes it together with the tests that pin it.
+- **Status update (2026-12-01):** My server has run `gpt-6-luna`, set by `OPENAI_MODEL` in its `.env`, since 2026-12-01. I decided that on 2026-11-27, after testing it by hand. The code default stays `gpt-6.1-terra` until a later ADR changes it together with the tests that pin it.
 - **Status update (2026-12-08):** the code default is now `gpt-6-luna` (ADR-033), and `app.py` and `chat.py` refuse at startup any model not on the small-model list (`gpt-6-luna`) unless `MODEL_OVERRIDE` in `.env` names that exact model (guarded by P44). The tests that pinned `gpt-6.1-terra` as the default were corrected in their own commit with this line.
 
 ---
@@ -64,6 +68,7 @@
 - **Status:** `Achieved`
 - **Summary:** `web_search` uses the Tavily Search API (`TAVILY_API_KEY`) as its primary provider (supporting `general`/`news` topics, `time_range`, and `published_date`) with automatic DuckDuckGo fallback when no key is set; `get_news` uses keyless Google News RSS; `read_webpage` supports bare domain names, direct-first fetching, redirect-safe SSRF blocking (unwrapping IPv4-mapped IPv6, blocking non-global hosts, and failing closed on DNS errors), a 6,000-character (~1,500-token) cap, and selective Tavily Extract fallback for WAF/bot-blocked or empty JS-shell sites (never sending blocked hosts, blocked redirects, or binary content to Tavily). `export_codebase.py` blocks OpenAI keys, Tavily keys, PEM private keys, and service-account secrets.
 - **Status update (2026-12-09, P48):** `Superseded` in part: `web_search` (Tavily and DuckDuckGo) and `read_webpage` are retired, with P22 and their tests; `get_news` (Google News RSS) stays. The cartridge drops both tool lines (1.9.1). Safer read-only sources wait on the back burner.
+- **Status update (2026-12-26):** `export_codebase.py` is my own tool and not part of the app, so it isn't in the repo any more, and P18 no longer covers it. P49 checks the repo itself for keys.
 
 ---
 
@@ -226,7 +231,7 @@
 - **Date:** 2026-11-26
 - **Status:** `Active`
 - **Context:** Full-chain verification (`verify_chain`) on every replay is linear in session length, which is fast for single-household SQLite ledgers (hundreds to low thousands of turns) but could eventually become noticeable at much larger scale.
-- **Decision:** Defer incremental/checkpointed ledger verification to a future SkeinCore ADR. Do not introduce a heavier database engine, background indexer, or secondary cache table in SkeinLite just for speed.
+- **Decision:** Leave incremental or checkpointed ledger verification to a future SkeinCore ADR. I won't add a heavier database engine, a background indexer or a second cache table to SkeinLite just for speed.
 - **Consequence:** SkeinLite stays simple, single-file SQLite, and fully verified on every replay until real measured latency justifies a SkeinCore design.
 
 ---
@@ -234,7 +239,7 @@
 ## ADR-025 — Multi-User Review Hardening (Safe Forget, Per-User Diagnostics, All-Session Startup Gate & Sign-In Cleanup)
 - **Date:** 2026-11-26
 - **Status:** `Achieved` (updates ADR-013, ADR-016, ADR-018, ADR-019, and ADR-023)
-- **Context:** A review of private threads and sign-in identified five multi-user edge cases: (1) deleting a shared `raw_pile` row erased identical text in other users' sessions or other turns in the same session, (2) `skein: diagnostic` read shared `seat.last_usage`, (3) a dedup resend could inherit a stale `seat.last_error` from an earlier failed request, (4) startup version verification checked only `DEFAULT_SESSION` rather than existing `sess_u_...` sessions, and (5) `web/index.html` attached sign-in listeners after `getRedirectResult`, blanked redirect errors on `onAuthStateChanged(null)`, and kept previous `pending` / DOM bubbles after sign-out.
+- **Context:** Going back over private threads and sign-in turned up five multi-user edge cases: (1) deleting a shared `raw_pile` row erased identical text in other users' sessions or other turns in the same session, (2) `skein: diagnostic` read shared `seat.last_usage`, (3) a dedup resend could inherit a stale `seat.last_error` from an earlier failed request, (4) startup version verification checked only `DEFAULT_SESSION` rather than existing `sess_u_...` sessions, and (5) `web/index.html` attached sign-in listeners after `getRedirectResult`, blanked redirect errors on `onAuthStateChanged(null)`, and kept previous `pending` / DOM bubbles after sign-out.
 - **Decision:** Make `SQLiteLedger.remove_raw` and `skein/raw_pile.py` reference-counted and tombstone-aware (`entry_seq`-scoped `raw_removed` tombstones passed by `forget.py`; `DELETE FROM raw_pile` runs only when zero live references remain across all sessions, while tombstoned entries hydrate as `"[removed]"`). Read `skein: diagnostic` usage from the caller's own latest `turn_committed` `"usage"` block (`"none yet"` when absent). Clear `seat.last_error = None` inside `turn_lock` before `engine.run_turn` and only report `api_error` when `outcome.viewport is not None`. Run `ensure_startup_releases` at startup across every distinct `session_id` returned by `SQLiteLedger.list_sessions()` (plus `session_id`). In `web/index.html`, bind sign-in/sign-out click listeners before awaiting `getRedirectResult`, keep redirect/sign-in errors visible across `onAuthStateChanged(null)` until retry or sign-in, and clear `pending = null` and `messagesEl.innerHTML = ""` on sign-out.
 - **Consequence:** Household users remain strictly isolated across forgetting, diagnostics, errors, and sign-out on shared devices, and unbumped cartridge or kernel edits are always caught at server startup regardless of which user sessions exist in SQLite.
 - **Status update (2026-12-06):** `forget.py` refuses a turn whose forgetting would bring a removed note back and names the turn to forget first, and its dry run lists other turns that still mention the item (guarded by P43).
@@ -254,7 +259,7 @@
 - **Date:** 2026-11-30
 - **Status:** `Achieved` (updates ADR-004)
 - **Context:** Until now, OpenAI calls had no output cap, verbosity was fixed in code, the per-call timeout was 60 seconds, and any failure, including a timeout, was retried once. A timed-out request may already be running and billed, so a retry could bill twice.
-- **Decision:** Every `/v1/responses` call carries `max_output_tokens` (default 2000, env `MAX_OUTPUT_TOKENS`; reasoning tokens count toward it), the verbosity from `MODEL_VERBOSITY` (`low` | `medium` | `high`, default `medium`) and a 120-second timeout (env `MODEL_TIMEOUT_S`). An invalid value for any of the three refuses startup. A reply that hits the cap keeps the text that arrived, drops an unclosed opening tag, ends with the harness-written line "(I stopped there — say "continue" for more.)" and is never re-sent for a missing closing tag; a capped reply with no text is a model error and commits nothing. Timeouts are never retried, whether they happen while connecting or while waiting for or reading the answer. The plan covered only read timeouts; review accepted the stricter rule as the safe direction. Other connection errors and HTTP 429/500/502/503/504 keep their single retry. The last allowed tool round sends `tool_choice: "none"` with an unchanged tools list, so the model must answer and the cached prefix holds.
+- **Decision:** Every `/v1/responses` call carries `max_output_tokens` (default 2000, env `MAX_OUTPUT_TOKENS`; reasoning tokens count toward it), the verbosity from `MODEL_VERBOSITY` (`low` | `medium` | `high`, default `medium`) and a 120-second timeout (env `MODEL_TIMEOUT_S`). An invalid value for any of the three refuses startup. A reply that hits the cap keeps the text that arrived, drops an unclosed opening tag, ends with the harness-written line "(I stopped there — say "continue" for more.)" and is never re-sent for a missing closing tag; a capped reply with no text is a model error and commits nothing. Timeouts are never retried, whether they happen while connecting or while waiting for or reading the answer. The plan covered only read timeouts. The stricter rule stayed, because it's safer. Other connection errors and HTTP 429/500/502/503/504 keep their single retry. The last allowed tool round sends `tool_choice: "none"` with an unchanged tools list, so the model must answer and the cached prefix holds.
 - **Consequence:** Every call is bounded in length and time, and a timed-out call is never paid for twice. A connect timeout that a retry might have rescued now shows the PWA's retry offer instead (ADR-022). Long answers need "continue", or `skein: long` once it exists (ADR-028). Guarded by P37 (`test_p37_every_model_call_is_bounded`). The code default model is unchanged (ADR-004).
 - **Status update (2026-12-02):** A capped response never runs its tool calls; when an `<emission>` or `<em>` tag has opened without closing, only the text after it is shown, and text before it is dropped, matching the tagged-reply contract; no tag at all keeps the whole text; an empty result gives the length-limit error. Guarded by P40.
 - **Status update (2026-12-04):** A cut-off reply keeps everything after the first opening tag, so a tag quoted inside the answer survives; P41 also guards byte-identical tools lists, one-call failures and the per-exchange layout over a real lifecycle.
@@ -284,16 +289,17 @@
 ## ADR-030 — Gated Regions Target P2 Only; P3 Holds the Active Time Band (SkeinLite Deviation)
 - **Date:** 2026-12-04
 - **Status:** `Decided` (enforcement planned; not yet built)
-- **Context:** SkeinLite gates content in P2 only and reserves P3 for the active time band. The code does not enforce this yet: `skein/cartridge.py` accepts a gated region with `layer` "P2" or "P3", while `_EVENT_AUTHORIZED_LAYERS` in `skein/ledger.py` lets a `milestone` change only P2. Unlocking a P3-gated region would change P3 without an authorizing event, and the tripwire would halt the next turn. The live cartridge `pa_v1` has no gated regions, so the fault is latent. The missing ADR was flagged on 2026-12-03.
+- **Context:** SkeinLite gates content in P2 only and reserves P3 for the active time band. The code does not enforce this yet: `skein/cartridge.py` accepts a gated region with `layer` "P2" or "P3", while `_EVENT_AUTHORIZED_LAYERS` in `skein/ledger.py` lets a `milestone` change only P2. Unlocking a P3-gated region would change P3 without an authorizing event, and the tripwire would halt the next turn. The live cartridge `pa_v1` has no gated regions, so the fault is latent.
 - **Decision:** SkeinLite reserves P3 for the active time band, changed only by `scene_change` (or by `cartridge_release`, per ADR-026). Gated regions must target P2, and milestones authorize P2 only. The loader will refuse a P3-gated region with a clear message. A future cartridge that needs P3 gates requires its own ADR.
 - **Consequence:** Each frozen layer keeps one kind of content. Until that check is built, a cartridge author could load a P3-gated region that halts on unlock; no shipped cartridge does.
+- **Status update (2026-12-26):** Other cues for the whole house, such as a holiday or guests staying, may join P3 later. Each needs its own ADR first. Until then P3 holds only the time band.
 
 ---
 
 ## ADR-031 — Single-Seat Write Path: the Narrator Proposes Writes Through Tool Calls (SkeinLite Deviation)
 - **Date:** 2026-12-04
 - **Status:** `Active` (the live write path)
-- **Context:** In the full Skein design, a parser seat proposes a structured change, a validator commits, refuses or halts it, and the Narrator tells only what already committed (one door into state). SkeinLite has one model seat. The Narrator calls note tools (`save_note`, `remove_note`) that run in harness code, and the engine commits their events in the turn's atomic `append_batch` (ADR-017); lists replay from ledger events (ADR-021). There is no parser seat and no separate validator. This write path was kept on purpose on 2026-11-27, and the missing ADR was flagged on 2026-12-03.
+- **Context:** In the full Skein design, a parser seat proposes a structured change, a validator commits, refuses or halts it, and the Narrator tells only what already committed (one door into state). SkeinLite has one model seat. The Narrator calls note tools (`save_note`, `remove_note`) that run in harness code, and the engine commits their events in the turn's atomic `append_batch` (ADR-017); lists replay from ledger events (ADR-021). There is no parser seat and no separate validator. I kept this write path on purpose on 2026-11-27, and this entry writes that down.
 - **Decision:** Keep the Narrator-proposes-via-tools write path for SkeinLite. Writes still pass only through harness code and atomic commits, and a capped reply never runs its tools (ADR-027 status line, P40). Harness-owned receipts come next, so the app shows what actually committed. The two-seat flow stays the SkeinCore path.
 - **Consequence:** SkeinLite can't promise that a reply tells only what was committed: the model decides which writes to propose, and until the receipts land its prose can claim a change the ledger doesn't hold. This is the main reason SkeinLite is a practice deployment, not a proof of the full design.
 - **Status update (2026-12-05):** Under ADR-033, a parser seat may carry writes later; until one is built, this write path stands.
@@ -316,7 +322,7 @@
 ## ADR-033 — SkeinLite Allows a Second Seat, a Parser, Under Strict Limits (Supersedes ADR-032)
 - **Date:** 2026-12-05
 - **Status:** `Decided` (nothing built yet)
-- **Context:** ADR-032 (2026-12-04) locked this project to one model seat. On 2026-12-05 the maintainer reversed that: some jobs need a second, judging pass that one seat can't give cleanly, such as deciding when a reply should run long (long mode is shelved until then, ADR-028) and reading a person's profile. The full Skein design already includes a parser seat; SkeinCore remains the separate multi-seat build.
+- **Context:** ADR-032 (2026-12-04) locked this project to one model seat. On 2026-12-05 I changed my mind: some jobs need a second, judging pass that one seat can't give cleanly, such as deciding when a reply should run long (long mode is shelved until then, ADR-028) and reading a person's profile. The full Skein design already includes a parser seat; SkeinCore remains the separate multi-seat build.
 - **Decision:** SkeinLite may run at most two model seats, the Narrator and a Parser; any further seat needs its own ADR. Only small or local models are used. Each turn runs one pass. The only model call outside a turn is `btw`: it runs after a commit, is read-only, has a daily cap, and its handoff is recorded in the ledger and removable by forget. The Parser comes after the household board (ADR-034), and the yes that posts to the board stays code-owned. Model rules: the code default becomes `gpt-6-luna`; startup refuses a model that isn't on a small-model list unless the operator overrides it in `.env`; there is no per-household model setting. The model rules are built as their own change, which adds ADR-004's status line and corrects the tests that pin the old default in their own commit.
 - **Consequence:** SkeinLite now means small models and bounded passes, not one seat. Cost and latency stay bounded while the build gains a judging seat later. No code changes until the model rules and the parser are built.
 - **Status (2026-12-08):** `Decided`; "one pass per turn" settled: one pass means at most one Parser call, when that seat exists, then harness code and tools, then one Narrator reply, whose bounded tool rounds (ADR-027) are part of that one reply. A turn answered by harness-owned words alone (a gate reply or a command) makes no model call.
@@ -326,28 +332,27 @@
 
 ## ADR-034 — Household Content: Owned Lists and Notes, Live Shares and Expiring Board Snapshots
 - **Date:** 2026-12-08. **Status:** `Decided` (nothing built yet).
-- **Context:** Each signed-in person has a private thread and private lists (ADR-016, ADR-021). The household wants to pool information: lists and notes kept private, shared with named members, or committed to a board everyone sees. The full Skein design leaves shared worlds out, and the board adds no viewport layer.
+- **Context:** Each signed-in person has a private thread and private lists (ADR-016, ADR-021). My household wants to pool information: lists and notes kept private, shared with named members, or committed to a board everyone sees. The full Skein design leaves shared worlds out, and the board adds no viewport layer.
 - **Decision:** An item is a list or a note with one owner; only its owner changes it, and no one deletes another person's content. Its text lives only in the owner's `tool_call` events. Shares, board posts, pulls and confirmation gates are text-free events in the owner's ledger, holding sequence numbers, session ids as addresses and UTC times. A share shows the item as it is now; a board post shows it as it stood at the post's sequence number, rebuilt by replay; posts expire at 03:33 house time or after seven days, and reposting replaces the earlier post. Widening an audience needs the person's own yes, read by code against code-owned word lists; narrowing does not. Other people's items are read only on request: a read replays each member's verified ledger, keeps only what was shared with the reader or posted, and saves no copy of their words in the reader's ledger; there is no automatic briefing. Forget removes text everywhere it was derived and refuses any turn whose forgetting would bring content back. No table or projection is added.
 - **Consequence:** Each chain keeps one writer, and the ledger stays the only source of truth. Forget reaches shares and posts without copies to chase, and an expired post leaves the PA's context. Reading the board costs one replay per member, acceptable at household size (ADR-024). The model still proposes every write through a tool call (ADR-031); code owns confirmation, expiry and who may see what. What the PA already said to someone in its own reply stays in that person's history.
 
 ---
 
-## ADR-035 — Public Release: The Whole History, Rewritten Once
+## ADR-035 — Public Release
 - **Date:** 2026-12-25
-- **Status:** `Decided`
-- **Context:** This began as a private project, and it goes public as a whole repo, history included. The code, tests and decisions must keep their meaning, and the live server must keep running unchanged.
-- **Decision:** Before the release, the history is rewritten once, on a copy, so that no version carries personal details. Only `main` and the release tags are published, every commit carries the maintainer's public name, and the original stays private. The cartridge, the P0 text and LICENSE don't change by one byte, so existing ledgers keep verifying (P14). A guard test keeps personal details out from then on (P49).
-- **Consequence:** Commit IDs differ from the private original's. A few tests use neutral sample names and check exactly what they did before.
-- **Status update (2026-12-25):** `Achieved`. Private shorthand in the docs, the comments and a few tests' sample data became plain words too. The app works exactly as before.
+- **Status:** `Achieved`
+- **Context:** I built this in private, and I want to share all of it: the code, the tests, these decisions and the history. None of them may change its meaning, and the server my household uses must keep running.
+- **Decision:** `main` and the release tags go public, under the name Fractal-Lens. The docs, the comments and the history get one editing pass first, and no decision changes. The cartridge, the P0 text and LICENSE stay the same to the byte, so existing ledgers keep verifying (P14).
+- **Consequence:** Anyone can follow how it was built, commit by commit. The app works exactly as before. P49 checks the repo for keys, settings files and databases.
 
 ---
 
 ## ADR-036 — Outside Connectors Welcome; the Core Takes None
 - **Date:** 2026-12-25
 - **Status:** `Decided` (the contract tests ship before the public release)
-- **Context:** Going public, the maintainer wants outside help with other model providers, local models included, and with other storage, without opening the core that keeps the app's guarantees. ADR-001 and ADR-024 rule out other databases, ORMs and speed-only storage for SkeinLite; read alone, they would turn away any storage contribution.
+- **Context:** I'm open to help with other model providers, local models included, and with other kinds of storage. The core stays closed to outside changes, because the app's guarantees rest on it. ADR-001 and ADR-024 rule out other databases, ORMs and speed-only storage for SkeinLite. Read alone, they would turn away any storage contribution.
 - **Decision:** A pull request that adds a model connector (a new `NarratorSeat`, in `connectors/models/`) or a store (a new `LedgerStore`, in `connectors/stores/`) is welcome without asking first, if it passes the contract tests in `tests/contracts/` and keeps every promise in PROMISES.md. A connector may bring its own packages. The core in `skein/` takes no outside changes and stays the standard library plus `tzdata`. ADR-001 and ADR-024 still bind the core and the app as shipped: SQLite stays the reference store, and another store is something an operator opts into, never the default. CODEOWNERS and a check on pull requests hold the line around `skein/`.
-- **Consequence:** CONTRIBUTING.md states these rules for contributors. The contract tests are the gate, so they must exist before the public release, and the store tests also cover the methods the app and `forget.py` call that `LedgerStore` doesn't list (`list_sessions`, `close`, `remove_raw`, `checkpoint_truncate`). `app.py` and `chat.py` build the OpenAI seat and the SQLite store directly, so the setting that picks a connector comes with the first one that passes. A connector that would weaken a promise fails its contract tests and is turned down, however useful it is.
+- **Consequence:** CONTRIBUTING.md states these rules for contributors. The contract tests are the gate, so they must exist before the public release, and the store tests also cover the methods the app and `forget.py` call that `LedgerStore` doesn't list (`list_sessions`, `close`, `remove_raw`, `checkpoint_truncate`). `app.py` and `chat.py` build the OpenAI seat and the SQLite store directly, so the setting that picks a connector comes with the first one that passes. A connector that would weaken a promise fails its contract tests, and I'll turn it down however useful it is.
 - **Status update (2026-12-25):** The contract tests (P50) and the checks on pull requests are in place. No connector has come in yet, so there's no setting to pick one.
 
 ---
@@ -355,6 +360,6 @@
 ## ADR-037 — Checks on Pull Requests Get No Secrets and No Write Access
 - **Date:** 2026-12-25
 - **Status:** `Active`
-- **Context:** On a public repo, anyone can open a pull request, and the checks run on code that nobody has read yet. Contributors also sign a CLA. The usual way is a bot that answers strangers' pull requests and comments with a token that can write to the repo. The one planned here, CLA Assistant's GitHub action, was archived on 2026-03-23, and since 2026-12-02 GitHub blocks the trigger it needs, `pull_request_target`, in public repos unless the owner allows it.
-- **Decision:** No workflow here gets write access, and none uses a trigger that gives a stranger's pull request or comment the repo's own rights (`pull_request_target`, `workflow_run`, `issue_comment`). One workflow, `checks.yml`, runs on ordinary pull requests with a token that can only read. It runs the tests. For everyone but the maintainer it also checks that nothing in `skein/` (ADR-036), nothing in `.github/` and not the guard's script changes, and that the CLA box in the description is ticked. That ticked line is the signature, one in each pull request, so there's no list to keep. The guard's private list (P49) is a secret that only a push to `main` can read. The guard's script alone runs with it, and Python's `-I` setting keeps that script from importing any other file in the repo.
-- **Consequence:** A pull request runs its own copy of the workflow and of the tests, so one that edits `.github/`, `tests/` or `pyproject.toml` could turn its own checks green. That's why the maintainer reads the list of changed files before merging, and CODEOWNERS asks for the maintainer's review on everything. The repo is set to put a pull request's description into the merge commit, so each signature ends up in the history too.
+- **Context:** On a public repo, anyone can open a pull request, and the checks run on code that nobody has read yet. Contributors also sign a CLA. The usual way is a bot that answers strangers' pull requests and comments with a token that can write to the repo. The one I'd planned to use, CLA Assistant's GitHub action, was archived on 2026-03-23, and since 2026-12-02 GitHub blocks the trigger it needs, `pull_request_target`, in public repos unless the owner allows it.
+- **Decision:** No workflow here gets write access, and none uses a trigger that gives a stranger's pull request or comment the repo's own rights (`pull_request_target`, `workflow_run`, `issue_comment`). One workflow, `checks.yml`, runs on ordinary pull requests with a token that can only read, and has no secrets. It runs the tests. For everyone but me it also checks that nothing in `skein/` (ADR-036) or `.github/` changes, and that the CLA box in the description is ticked. That ticked line is the signature, one in each pull request, so there's no list to keep.
+- **Consequence:** A pull request runs its own copy of the workflow and of the tests, so one that edits `.github/`, `tests/` or `pyproject.toml` could turn its own checks green. That's why I read the list of changed files before merging, and CODEOWNERS asks for my review on everything. The repo is set to put a pull request's description into the merge commit, so each signature ends up in the history too.

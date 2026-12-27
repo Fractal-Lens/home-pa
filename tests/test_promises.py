@@ -1,8 +1,8 @@
 """The promises in PROMISES.md, each with a test that can fail.
 
 They're in number order: to see how P21 is guarded, search this file for `test_p21`. Each
-test checks real, observable behavior for its promise. P22 is retired. Parts of P18 and
-P47, and all of P49 and P50, have files of their own, listed in tests/README.md.
+test checks real, observable behavior for its promise. P22 is retired. Parts of P47,
+and all of P49 and P50, have files of their own, listed in tests/README.md.
 """
 
 from __future__ import annotations
@@ -1756,12 +1756,11 @@ def test_p17_household_timezone_dst_and_band_coverage(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 # P18. Tool results are data never instructions + hardening checks
 # ---------------------------------------------------------------------------
-def test_p18_kernel_trust_boundary_live_cartridge_clean_secret_export_and_friendly_409(
+def test_p18_kernel_trust_boundary_live_cartridge_clean_and_friendly_409(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    import export_codebase
     import skein.tools.time_tool as time_tool_mod
 
     monkeypatch.delenv("ALLOWED_EMAILS", raising=False)
@@ -1790,57 +1789,7 @@ def test_p18_kernel_trust_boundary_live_cartridge_clean_secret_export_and_friend
     offset_time = get_current_time("-05:00", now_fn=lambda: FIXED_UTC)
     assert offset_time["time_12h"] == "12:30 PM"
 
-    # 4. export_codebase refuses files containing PEM headers or JSON private_key fields,
-    #    and skips credential/key/backup files while exporting clean files cleanly.
-    export_dir = tmp_path / "export_check"
-    export_dir.mkdir()
-    (export_dir / "clean.py").write_text("x = 1\n", encoding="utf-8")
-    (export_dir / "my-service-account-123.json").write_text("{}", encoding="utf-8")
-    (export_dir / "proj-firebase-adminsdk-abc.json").write_text("{}", encoding="utf-8")
-    (export_dir / "serviceAccountKey.json").write_text("{}", encoding="utf-8")
-    (export_dir / "google-credentials-prod.json").write_text("{}", encoding="utf-8")
-    (export_dir / "credentials_prod.json").write_text("{}", encoding="utf-8")
-    (export_dir / "tls.pem").write_text("cert", encoding="utf-8")
-    (export_dir / "server.key").write_text("key", encoding="utf-8")
-    (export_dir / "pa_chat.sqlite3.bak").write_text("bak", encoding="utf-8")
-    (export_dir / "backups").mkdir()
-    (export_dir / "backups" / "old.txt").write_text("old", encoding="utf-8")
-
-    out_snap = export_dir / "SNAP.md"
-    count, _ = export_codebase.generate_snapshot(export_dir, out_snap)
-    assert count == 1
-    assert "clean.py" in out_snap.read_text(encoding="utf-8")
-
-    # Fake PEM private key inside an otherwise normal .txt file -> refused!
-    pem_file = export_dir / "leaked_pem.txt"
-    pem_file.write_text(("-" * 5) + "BEGIN RSA PRIVATE KEY" + ("-" * 5) + "\nabc\n", encoding="utf-8")
-    with pytest.raises(RuntimeError, match="private key"):
-        export_codebase.generate_snapshot(export_dir, out_snap)
-    pem_file.unlink()
-
-    # Fake JSON private_key field inside a non-skipped filename -> refused!
-    json_key_file = export_dir / "notes.json"
-    json_key_file.write_text('{"' + 'private_' + 'key' + '": "fake-secret"}\n', encoding="utf-8")
-    with pytest.raises(RuntimeError, match="private key"):
-        export_codebase.generate_snapshot(export_dir, out_snap)
-    json_key_file.unlink()
-
-    # Fake GCP service account JSON block inside a non-skipped filename -> refused!
-    sa_file = export_dir / "config_dump.json"
-    sa_file.write_text('{"type": "service_' + 'account", "project_id": "demo"}\n', encoding="utf-8")
-    with pytest.raises(RuntimeError, match="service account"):
-        export_codebase.generate_snapshot(export_dir, out_snap)
-    sa_file.unlink()
-
-    # Fake Tavily API key (dynamically built so this test file stays exportable!) -> refused!
-    for prefix in ("tvly-", "tvly-dev-", "tvly-prod-"):
-        tvly_file = export_dir / "leaked_tavily.txt"
-        tvly_file.write_text("TAVILY_API_KEY=" + prefix + ("a" * 24) + "\n", encoding="utf-8")
-        with pytest.raises(RuntimeError, match="API key"):
-            export_codebase.generate_snapshot(export_dir, out_snap)
-        tvly_file.unlink()
-
-    # 5. Friendly 409 JSON on forced integrity error (no hashes in JSON; technical details to stderr).
+    # 4. Friendly 409 JSON on forced integrity error (no hashes in JSON; technical details to stderr).
     db_409 = tmp_path / "p18_409.sqlite3"
     sid_409 = "sess_p18_409_01234567890"
     l409 = SQLiteLedger(db_409)

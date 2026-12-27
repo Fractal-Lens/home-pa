@@ -24,8 +24,8 @@ If the model fails at step 6, nothing has been written yet, so there's nothing t
 | --- | --- | --- |
 | **P0** | The harness's own safety rules | A new version of the harness |
 | **P1** | The assistant's persona, rules and tools, from the [cartridge](../cartridges/) | A new version of the cartridge |
-| **P2** | The person. It's nearly empty in this app | An unlocked **milestone**, or a new version of the cartridge |
-| **P3** | The part of the day | The clock moving on, or a new version of the cartridge |
+| **P2** | The user profile. It's empty in this repo for now, and an example is planned | An unlocked **milestone**, or a new version of the cartridge |
+| **P3** | The part of the day, with a note on the tone that suits it. Later it may also hold cues for the whole house, like a holiday or guests staying | The clock moving on, or a new version of the cartridge |
 | **P4** | The chat so far, the date and time, and last of all the new message | Every turn |
 
 P0 to P3 are the **frozen half**: byte for byte the same from one turn to the next, until one of those events is logged. Finished turns in P4 are never rewritten either. That's why the model's provider can reuse most of each prompt from its cache.

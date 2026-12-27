@@ -43,7 +43,7 @@ The [`skein/`](skein/) page goes through it step by step, with the file that doe
 | [`cartridges/`](cartridges/) | **The assistant's character,** in one short file: persona, rules, tools and times of day. |
 | [`adapters/`](adapters/) | **The plugs to the outside:** OpenAI and Google sign-in. |
 | [`app.py`](app.py), [`web/`](web/) | **The web server and the page** people chat on. [`chat.py`](chat.py) is a chat in the terminal. |
-| [`tests/`](tests/) | **More than 300 tests.** They need no key and no network. |
+| [`tests/`](tests/) | **More than 280 tests.** They need no key and no network. |
 | [PROMISES.md](PROMISES.md) | **What it guarantees,** each with the test that guards it. |
 | [DECISIONS.md](DECISIONS.md) | **Why it's built this way,** including what I tried and dropped. |
 | [AGENTS.md](AGENTS.md) | **Pointing a review bot at this?** That page is for it: the map, the rules that must hold, and the odd-looking things that are on purpose. |
@@ -117,7 +117,7 @@ Follow **[LAUNCH_GUIDE.md](LAUNCH_GUIDE.md)**. It's the setup my household runs:
 
 ## How it works
 
-- **The same well-ordered prompt every turn.** It's built in five layers. The stable part (rules, persona, the person and the part of the day) changes only through logged events, and finished turns are only ever added to, never rewritten, so the provider can cache both. Lately, 82 to 88% of the input comes from cache.
+- **The same well-ordered prompt every turn.** It's built in five layers. The stable part (rules, persona, user profile and part of the day) changes only through logged events, and finished turns are only ever added to, never rewritten, so the provider can cache both. Lately, 82 to 88% of the input comes from cache.
 - **An append-only ledger.** Every turn is written to a hash-chained SQLite record. History and lists are rebuilt from it, so what the app knows is exactly what happened.
 - **Small and plain.** The core is the Python standard library plus `tzdata`. No database server, no web framework, no other runtime packages. The web server is Python's own `ThreadingHTTPServer`, on purpose: it sits behind Caddy and serves one household.
 - **Promises with tests.** Every guarantee is listed in [PROMISES.md](PROMISES.md) with the test that guards it. Every design decision, including the ones I reversed, is in [DECISIONS.md](DECISIONS.md).
@@ -133,7 +133,7 @@ The code has a few names of its own. This is what they mean.
 | **App** | Everything around the harness: `app.py` (the web server), `chat.py` (the terminal chat), `adapters/` (OpenAI and Google sign-in), `web/` (the page) and the cartridge. |
 | **Cartridge** | The one file that makes the harness this assistant: its persona, rules, tool list and times of day. It's `cartridges/pa_v1/blueprint.xml`. |
 | **Seat** | A place where a model plugs in. This app has one, the **Narrator**, which writes the replies. |
-| **Viewport** | The whole prompt for one turn, built fresh each time in five layers, P0 to P4: the harness's safety rules, the cartridge's persona and rules, the person, the part of the day, and last the conversation with the new message. |
+| **Viewport** | The whole prompt for one turn, built fresh each time in five layers, P0 to P4: the harness's safety rules, the cartridge's persona and rules, the user profile, the part of the day, and last the conversation with the new message. |
 | **Layer rules** | Eight rules every viewport follows. They're listed at the top of `skein/viewport.py`, and the code cites them by number. |
 | **Frozen half, moving half** | P0 to P3, which stay the same to the byte until a logged event changes them, and P4, which grows with every turn. |
 | **Tripwire** | The check that stops a turn if the frozen half changed without a logged event. |
@@ -212,12 +212,6 @@ python forget.py --db pa_chat.sqlite3 --session <session-id> --find "some phrase
 
 That finds the turn. Run it again with `--turn <n>` in place of `--find` to see what forgetting it would change, then add `--yes` to erase it. Erased text replays as `[removed]`, and the hash chain stays whole. It refuses a turn whose forgetting would bring back something you removed, and tells you which turn to forget first.
 
-```bash
-python export_codebase.py --output CODEBASE_SNAPSHOT.md
-```
-
-That writes the whole repo into one Markdown file, for an AI model to review. It stops if it finds something that looks like a key.
-
 ### Home-screen sign-in
 
 Opened from a phone's home screen, Google sign-in uses a redirect instead of a pop-up. On your own address, that needs three things, and the launch guide's steps 7, 8 and 9 set them up:
@@ -277,4 +271,4 @@ Contributions are welcome under a short [contributor license agreement](CLA.md):
 
 Weather data comes from [Open-Meteo](https://open-meteo.com/) (CC BY 4.0), whose free service is for non-commercial use. Headlines come from Google News, whose terms allow personal use. To run this for a business, swap in other sources.
 
-Designed and specified by Fractal-Lens. The code was drafted by AI coding models under my direction, test-first, and every change was reviewed before it merged.
+Designed and specified by me, Fractal-Lens. AI coding models drafted the code under my direction, test-first, and every change was reviewed before it merged.
