@@ -68,6 +68,7 @@ Planning a change to storage, hosting, sign-in, the model settings or how the pr
 - **Status:** `Achieved`
 - **Summary:** `web_search` uses the Tavily Search API (`TAVILY_API_KEY`) as its primary provider (supporting `general`/`news` topics, `time_range`, and `published_date`) with automatic DuckDuckGo fallback when no key is set; `get_news` uses keyless Google News RSS; `read_webpage` supports bare domain names, direct-first fetching, redirect-safe SSRF blocking (unwrapping IPv4-mapped IPv6, blocking non-global hosts, and failing closed on DNS errors), a 6,000-character (~1,500-token) cap, and selective Tavily Extract fallback for WAF/bot-blocked or empty JS-shell sites (never sending blocked hosts, blocked redirects, or binary content to Tavily). `export_codebase.py` blocks OpenAI keys, Tavily keys, PEM private keys, and service-account secrets.
 - **Status update (2026-12-09, P48):** `Superseded` in part: `web_search` (Tavily and DuckDuckGo) and `read_webpage` are retired, with P22 and their tests; `get_news` (Google News RSS) stays. The cartridge drops both tool lines (1.9.1). Safer read-only sources wait on the back burner.
+- **Status update (2026-12-26):** `export_codebase.py` is my own tool and not part of the app, so it isn't in the repo any more, and P18 no longer covers it. P49 checks the repo itself for keys.
 
 ---
 

@@ -212,12 +212,6 @@ python forget.py --db pa_chat.sqlite3 --session <session-id> --find "some phrase
 
 That finds the turn. Run it again with `--turn <n>` in place of `--find` to see what forgetting it would change, then add `--yes` to erase it. Erased text replays as `[removed]`, and the hash chain stays whole. It refuses a turn whose forgetting would bring back something you removed, and tells you which turn to forget first.
 
-```bash
-python export_codebase.py --output CODEBASE_SNAPSHOT.md
-```
-
-That writes the whole repo into one Markdown file, for an AI model to review. It stops if it finds something that looks like a key.
-
 ### Home-screen sign-in
 
 Opened from a phone's home screen, Google sign-in uses a redirect instead of a pop-up. On your own address, that needs three things, and the launch guide's steps 7, 8 and 9 set them up:

@@ -17,9 +17,6 @@ credentials*.json
 *.sqlite3.bak
 backups/
 
-# Generated codebase review snapshots
-CODEBASE_SNAPSHOT.md
-
 # Python environments & caches
 .venv/
 __pycache__/
@@ -30,11 +27,11 @@ dist/
 build/
 *.zip
 
-# Papers and notes that aren't part of the code
+# My own tools and notes, which aren't part of the app
+export_codebase.py
+CODEBASE_SNAPSHOT.md
 *.pdf
 *White_Paper*
-scrub-list*
-swap-list*
 
 # The settings template is public
 !.env.example

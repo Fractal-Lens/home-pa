@@ -26,7 +26,6 @@ python -m pytest -q
 | [`test_openai_seat.py`](test_openai_seat.py) | The connection to OpenAI, with a stand-in for OpenAI. |
 | [`test_firebase_auth.py`](test_firebase_auth.py), [`test_web_app.py`](test_web_app.py) | Sign-in, and the web server. |
 | [`test_hardening.py`](test_hardening.py) | The kinds of error, and fingerprints that never change by accident. |
-| [`test_export_codebase.py`](test_export_codebase.py) | The rest of P18: the code snapshot never includes real settings. |
 | [`test_docs.py`](test_docs.py) | The pages you're reading: their links work, and no file is missing from its folder's page. |
 | [`fixtures/`](fixtures/) | A small made-up cartridge that some tests load. |
 

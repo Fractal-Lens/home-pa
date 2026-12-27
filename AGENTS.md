@@ -27,7 +27,7 @@ The tests need no API key and no network. One test skips unless the maintainer's
 | `cartridges/pa_v1/blueprint.xml` | The persona, rules, tool list and times of day. |
 | `app.py`, `web/` | The web server and its one page. |
 | `chat.py` | The terminal chat. It uses its own database, `pa_dev.sqlite3`. |
-| `forget.py`, `usage_report.py`, `export_codebase.py` | Erase a turn, report the cost, and write the repo into one file. |
+| `forget.py`, `usage_report.py` | Erase a turn, and report the cost. |
 | `tests/test_promises.py` | The tests for most of the promises, in number order. P21 is `test_p21…`. |
 | `PROMISES.md` | Every guarantee, with the test that guards it. |
 | `DECISIONS.md` | Every design decision. An entry's last dated status line is the one in force. |
@@ -92,7 +92,7 @@ README.md lists the known gaps, near its end. Report one only if it's worse than
 
 - Outside pull requests don't change `skein/`, `.github/` or `tests/private_names.py`. For a bug there, open an issue. [CONTRIBUTING.md](CONTRIBUTING.md) has the details, and says how to add a model or a store.
 - Never edit a test that guards a promise just to make new code pass.
-- Never commit `.env`, a `.sqlite3` file or `CODEBASE_SNAPSHOT.md`, and never try things out on `pa_chat.sqlite3`, the web app's database.
+- Never commit `.env` or a `.sqlite3` file, and never try things out on `pa_chat.sqlite3`, the web app's database.
 - Use made-up names in examples and test data: person1, person2, place1, and addresses at `example.com`.
 - A new file goes on its folder's page too. `tests/test_docs.py` checks.
 - Don't rewrite an entry in DECISIONS.md. Add a dated status line to it, or a new entry with the next number.
