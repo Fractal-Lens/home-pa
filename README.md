@@ -8,9 +8,9 @@ Everyone in the house signs in with Google and gets their own chat. It keeps you
 
 My household has used it since late November 2026, on one small cloud server. It's young software, built test-first: every promise it makes has a test that can fail. Licensed under Apache-2.0.
 
-<p><img src="web/sample-chat.png" width="560" alt="A sample chat. Under the first reply, two grey lines say what was saved. The second reply says it crossed eggs off the list, and a red line under it says nothing was actually saved."></p>
+<p><img src="web/sample-chat.png" width="560" alt="A sample chat. Under the first reply, two grey lines say what went on the list. The second reply says it crossed eggs off the list, and a red line under it says the lists didn't change."></p>
 
-*A sample chat, with scripted replies. The small lines are receipts, written by the app and not the model. The grey ones say what was saved. The red one shows up when a reply sounds like a change and nothing was saved.*
+*A sample chat, with scripted replies. The small lines are receipts, written by the app and not the model. The grey ones say what happened on your lists. The red one shows up when a reply sounds like a change and nothing changed.*
 
 ## What happens to one message
 
@@ -26,7 +26,7 @@ flowchart TD
     model["<b>Ask the model</b><br/>It writes a reply,<br/>and can ask for tools"]
     tools["<b>Run the tools</b><br/>Lists, weather,<br/>headlines, dates"]
     save["<b>Save the turn</b><br/>All of it at once,<br/>or none of it"]
-    reply(["The reply, with its receipt<br/>Saved to groceries: oat milk"])
+    reply(["The reply, with its receipt<br/>Added to groceries: oat milk"])
     you --> check --> replay --> build --> model --> save --> reply
     model <--> tools
     classDef model fill:#ffd866,stroke:#8a6d00,color:#1f1e1c
@@ -58,7 +58,7 @@ In a lot of AI apps, the model carries the conversation and remembers things as 
 
 **The model proposes. The harness disposes.**
 
-The model writes the replies and asks to use tools. Plain Python decides what gets saved, checks every change, and writes it down. If the model says "saved!" and nothing was saved, you'll know, because the receipt won't be there.
+The model writes the replies and asks to use tools. Plain Python decides what gets saved, checks every change, and writes it down. If the model says "done!" and nothing changed, you'll know, because the receipt won't be there.
 
 The rest follows from that one choice. The state is a single SQLite file, so it runs local-first: on your own computer or a small private server, with a record you can keep, inspect and erase. The prompt is laid out the same way every turn, so the provider can cache most of it, and small, inexpensive models are enough.
 
@@ -141,7 +141,7 @@ The code has a few names of its own. This is what they mean.
 | **Time band** | A part of the day with its own tone. In the code, `Chronos` is the UTC clock and `Morpheus` is the schedule of bands. |
 | **Ledger** | The append-only record in SQLite. Each entry carries the hash of the one before it. |
 | **Raw pile** | The table that holds the words themselves, apart from the ledger, so that they can be erased without breaking the record. |
-| **Receipt** | The line under a reply that says what was saved. The harness writes it from the ledger. |
+| **Receipt** | The line under a reply that says what happened on your lists. The harness writes it from the ledger. |
 | **Emission** | The part of the model's answer that's meant for you. The model puts it inside `<emission>` tags. |
 | **House XML** | The one strict way this code writes XML, so that the same content always gives the same bytes and the same fingerprint. |
 | **P1 to P50** | The promises in PROMISES.md. (The layers P0 to P4 share the letter. "Layer" or "viewport" nearby means the layer.) |
@@ -260,7 +260,7 @@ None of these are built yet. If any of them sound like your kind of project, ope
 - **There's no one-click install yet.** Trying it takes a terminal and Python, and putting it online means following the [launch guide](LAUNCH_GUIDE.md) step by step. An easier setup is planned, once more of the features are in.
 - **One reply at a time for the whole household.** If two people send a message at the same moment, the second waits for the first reply. Per-person queues are planned.
 - **Sign-in problems aren't explained well yet.** If the server can't reach Google, the page says your sign-in is invalid or expired. If an account isn't allowed in, the page doesn't say which account it was. Reload the page to try again, and check that `ALLOWED_EMAILS` has the account's exact address.
-- **The red "nothing was saved" line goes by the reply's wording,** so it can miss an unusual claim. Trust the receipt: if there isn't one, nothing was saved.
+- **The red "your lists didn't change" line goes by the reply's wording,** so it can miss an unusual claim. Trust the receipt: if there isn't one, nothing changed.
 - **Relative days in a note go stale.** A note that says "dentist tomorrow" still says tomorrow next week, because the assistant isn't told when it was saved. Put the date in the note.
 - **Three checks for cartridge authors aren't finished.** The core doesn't yet refuse a region gated in layer P3, and unlocking one stops the next turn. The check that keeps a gated region's text out of the persona layer can miss text with `&`, `<` or `>`, and can wrongly refuse a very short region. And renaming a time band in a cartridge upgrade makes `skein: diagnostic` fail for each person until they send a message. The bundled cartridge has no gated regions and renames nothing, so this only matters if you write your own.
 

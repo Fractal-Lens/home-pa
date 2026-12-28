@@ -2,7 +2,7 @@
 
 This is what people see, on a phone or a computer. There's no framework and no build step.
 
-<p><img src="sample-chat.png" width="560" alt="A sample chat. Under the first reply, two grey lines say what was saved. Under the second, a red line says nothing was actually saved."></p>
+<p><img src="sample-chat.png" width="560" alt="A sample chat. Under the first reply, two grey lines say what went on the list. Under the second, a red line says the lists didn't change."></p>
 
 | File | What it does |
 | --- | --- |
