@@ -93,6 +93,18 @@
       line-height: 1.5;
     }
 
+    #auth-gate .auth-hint {
+      font-size: 12px;
+    }
+
+    #auth-account {
+      display: none;
+      color: var(--muted);
+      font-size: 14px;
+      max-width: 340px;
+      overflow-wrap: anywhere;
+    }
+
     #auth-error {
       display: none;
       padding: 10px 14px;
@@ -113,6 +125,15 @@
       background: var(--user-bg);
       color: var(--user-text);
       cursor: pointer;
+    }
+
+    .google-btn:disabled {
+      opacity: 0.4;
+      cursor: default;
+    }
+
+    .retry-btn {
+      align-self: center;
     }
 
     #messages {
@@ -259,8 +280,10 @@
 
     <section id="auth-gate">
       <p>Sign in with an approved Google account to open this chat.</p>
+      <div id="auth-account"></div>
       <div id="auth-error"></div>
-      <button id="google-signin-btn" class="google-btn" type="button">Sign in with Google</button>
+      <button id="google-signin-btn" class="google-btn" type="button" disabled>Sign in with Google</button>
+      <p class="auth-hint">Opened this from another app? Open it in Safari or Chrome to sign in.</p>
     </section>
 
     <main id="messages" aria-live="polite"></main>
@@ -283,6 +306,7 @@
     const inputEl = document.getElementById("input");
     const sendBtn = document.getElementById("send-btn");
     const authGateEl = document.getElementById("auth-gate");
+    const authAccountEl = document.getElementById("auth-account");
     const authErrorEl = document.getElementById("auth-error");
     const googleSigninBtn = document.getElementById("google-signin-btn");
     const signoutBtn = document.getElementById("signout-btn");
@@ -310,7 +334,7 @@
     const CHAT_TIMEOUT_MS = 150000;
 
     let busy = false;
-    let authRequired = false;
+    let authRequired = true;
     let currentUser = null;
     let firebaseAuth = null;
     let pending = null;
@@ -347,6 +371,7 @@
       messagesEl.style.display = "flex";
       formEl.style.display = "flex";
       if (authRequired) signoutBtn.style.display = "inline-block";
+      authGateError = "";
     }
 
     function showAuthGate(errorText) {
@@ -354,6 +379,13 @@
       formEl.style.display = "none";
       authGateEl.style.display = "flex";
       signoutBtn.style.display = currentUser ? "inline-block" : "none";
+      if (currentUser) {
+        authAccountEl.textContent = "Signed in as " + (currentUser.email || "this Google account");
+        authAccountEl.style.display = "block";
+      } else {
+        authAccountEl.textContent = "";
+        authAccountEl.style.display = "none";
+      }
       if (errorText) {
         authErrorEl.textContent = errorText;
         authErrorEl.style.display = "block";
@@ -388,6 +420,52 @@
       messagesEl.appendChild(div);
       scrollToBottom();
       return div;
+    }
+
+    function appendRetryButton(label, onTap) {
+      const btn = document.createElement("button");
+      btn.className = "google-btn retry-btn";
+      btn.type = "button";
+      btn.textContent = label;
+      btn.addEventListener("click", () => {
+        btn.remove();
+        onTap();
+      });
+      messagesEl.appendChild(btn);
+      scrollToBottom();
+    }
+
+    function showLoadError(message) {
+      showChatUI();
+      appendBubble("error", message);
+      appendRetryButton("Try again", () => loadHistory());
+    }
+
+    function showStartupError(message) {
+      authGateEl.style.display = "none";
+      formEl.style.display = "none";
+      messagesEl.innerHTML = "";
+      messagesEl.style.display = "flex";
+      appendBubble("error", message);
+      appendRetryButton("Try again", () => location.reload());
+    }
+
+    function signInProblem(err) {
+      const code = err && err.code;
+      if (
+        code === "auth/popup-closed-by-user" ||
+        code === "auth/cancelled-popup-request" ||
+        code === "auth/user-cancelled"
+      ) {
+        return "";
+      }
+      if (code === "auth/popup-blocked") {
+        return "Your browser blocked the sign-in window. Tap the button again. If it's blocked again, allow pop-ups for this page, or open it in Safari or Chrome.";
+      }
+      if (code === "auth/network-request-failed") {
+        return "Couldn't reach Google. Check your connection, then try again.";
+      }
+      return err.message || "Google sign-in failed.";
     }
 
     function appendReceipts(lines) {
@@ -464,7 +542,13 @@
           appendBubble("assistant", getRetryOffer());
         }
       } catch (err) {
-        appendBubble("error", err.message || "Unable to reach server.");
+        const isNetwork =
+          err instanceof TypeError || (err && err.code === "auth/network-request-failed");
+        showLoadError(
+          isNetwork
+            ? "Couldn't reach the server. Check your connection, then try again."
+            : err.message
+        );
       }
     }
 
@@ -536,8 +620,15 @@
 
     async function initAuthAndLoad() {
       try {
-        const res = await fetch("/api/auth-config");
-        const cfg = await res.json();
+        let cfg;
+        try {
+          const res = await fetch("/api/auth-config");
+          if (!res.ok) throw new Error("auth-config status " + res.status);
+          cfg = await res.json();
+        } catch (err) {
+          showStartupError("Couldn't reach the server. Check your connection, then try again.");
+          return;
+        }
         authRequired = Boolean(cfg.auth_required);
         if (cfg && cfg.ui && typeof cfg.ui.retry_offer === "string") {
           saveRetryOffer(cfg.ui.retry_offer);
@@ -560,11 +651,19 @@
         }
 
         showAuthGate("");
-        const appMod = await import("https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js");
-        const authMod = await import("https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js");
+        let appMod;
+        let authMod;
+        try {
+          appMod = await import("https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js");
+          authMod = await import("https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js");
+        } catch (err) {
+          showStartupError("Couldn't load Google sign-in. Check your connection, then try again.");
+          return;
+        }
         const fbApp = appMod.initializeApp(fb);
         firebaseAuth = authMod.getAuth(fbApp);
         const provider = new authMod.GoogleAuthProvider();
+        provider.setCustomParameters({ prompt: "select_account" });
 
         const isStandalone = () =>
           (typeof window.matchMedia === "function" &&
@@ -572,19 +671,22 @@
           navigator.standalone === true;
 
         googleSigninBtn.addEventListener("click", async () => {
-          authGateError = "";
-          showAuthGate("");
+          const uidBefore = currentUser ? currentUser.uid : null;
           try {
             if (isStandalone()) {
               await authMod.signInWithRedirect(firebaseAuth, provider);
-            } else {
-              await authMod.signInWithPopup(firebaseAuth, provider);
+              return;
             }
+            const result = await authMod.signInWithPopup(firebaseAuth, provider);
+            if (result.user.uid === uidBefore) await loadHistory();
           } catch (err) {
-            authGateError = err.message || "Google sign-in failed.";
+            const problem = signInProblem(err);
+            if (!problem) return;
+            authGateError = problem;
             showAuthGate(authGateError);
           }
         });
+        googleSigninBtn.disabled = false;
 
         signoutBtn.addEventListener("click", async () => {
           if (firebaseAuth) await authMod.signOut(firebaseAuth);
@@ -593,7 +695,7 @@
         try {
           await authMod.getRedirectResult(firebaseAuth);
         } catch (err) {
-          authGateError = err.message || "Google sign-in failed.";
+          authGateError = signInProblem(err);
           showAuthGate(authGateError);
         }
 
@@ -609,7 +711,7 @@
           await loadHistory();
         });
       } catch (err) {
-        appendBubble("error", "Unable to initialize app.");
+        showStartupError("Something went wrong while opening the app. Try again.");
       }
     }
 
