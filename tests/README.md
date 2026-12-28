@@ -12,6 +12,7 @@ python -m pytest -q
 | File | What it checks |
 | --- | --- |
 | [`test_promises.py`](test_promises.py) | The promises, from P1 to P48. |
+| [`test_heads_up.py`](test_heads_up.py) | The rest of P45 and P46: when the red "your lists didn't change" line shows up, tried on 80 made-up messages and replies. |
 | [`test_stray_tags.py`](test_stray_tags.py) | The rest of P47: a damaged tag never shows up in a reply. |
 | [`test_signin_page.py`](test_signin_page.py) | P51: the sign-in screen says which account was refused, and what fails to load says so and can be tried again. |
 | [`test_repo_hygiene.py`](test_repo_hygiene.py) | P49: no file here looks like real settings, a database or a key, or holds a key. |
