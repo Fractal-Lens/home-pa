@@ -28,5 +28,6 @@ python -m pytest -q
 | [`test_hardening.py`](test_hardening.py) | The kinds of error, and fingerprints that never change by accident. |
 | [`test_docs.py`](test_docs.py) | The pages you're reading: their links work, and no file is missing from its folder's page. |
 | [`fixtures/`](fixtures/) | A small made-up cartridge that some tests load. |
+| [`conftest.py`](conftest.py), [`test_settings.py`](test_settings.py) | They keep your own settings out of the tests, so the `.env` file in your copy can't change a result. |
 
 A test that guards a promise is **locked**. It's never edited just to make new code pass. When a promise itself changes, its test changes with it, and a dated line in [DECISIONS.md](../DECISIONS.md) says why.
