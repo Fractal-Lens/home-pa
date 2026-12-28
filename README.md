@@ -144,7 +144,7 @@ The code has a few names of its own. This is what they mean.
 | **Receipt** | The line under a reply that says what happened on your lists. The harness writes it from the ledger. |
 | **Emission** | The part of the model's answer that's meant for you. The model puts it inside `<emission>` tags. |
 | **House XML** | The one strict way this code writes XML, so that the same content always gives the same bytes and the same fingerprint. |
-| **P1 to P50** | The promises in PROMISES.md. (The layers P0 to P4 share the letter. "Layer" or "viewport" nearby means the layer.) |
+| **P1 to P51** | The promises in PROMISES.md. (The layers P0 to P4 share the letter. "Layer" or "viewport" nearby means the layer.) |
 | **ADR-001 and up** | The decisions in DECISIONS.md. |
 | **Locked test** | A test that guards a promise. It's never edited just to make new code pass. |
 
@@ -259,7 +259,7 @@ None of these are built yet. If any of them sound like your kind of project, ope
 
 - **There's no one-click install yet.** Trying it takes a terminal and Python, and putting it online means following the [launch guide](LAUNCH_GUIDE.md) step by step. An easier setup is planned, once more of the features are in.
 - **One reply at a time for the whole household.** If two people send a message at the same moment, the second waits for the first reply. Per-person queues are planned.
-- **Sign-in problems aren't explained well yet.** If the server can't reach Google, the page says your sign-in is invalid or expired. If an account isn't allowed in, the page doesn't say which account it was. Reload the page to try again, and check that `ALLOWED_EMAILS` has the account's exact address.
+- **One sign-in problem isn't explained well yet.** If the server can't reach Google, the page says your sign-in is invalid or expired. Wait a minute, then try again. If an account is refused, the page says which one it was, so check that `ALLOWED_EMAILS` has its exact address.
 - **The red "your lists didn't change" line goes by the reply's wording,** so it can miss an unusual claim. Trust the receipt: if there isn't one, nothing changed.
 - **Relative days in a note go stale.** A note that says "dentist tomorrow" still says tomorrow next week, because the assistant isn't told when it was saved. Put the date in the note.
 - **Three checks for cartridge authors aren't finished.** The core doesn't yet refuse a region gated in layer P3, and unlocking one stops the next turn. The check that keeps a gated region's text out of the persona layer can miss text with `&`, `<` or `>`, and can wrongly refuse a very short region. And renaming a time band in a cartridge upgrade makes `skein: diagnostic` fail for each person until they send a message. The bundled cartridge has no gated regions and renames nothing, so this only matters if you write your own.

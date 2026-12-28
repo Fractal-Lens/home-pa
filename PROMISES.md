@@ -1,4 +1,4 @@
-# Promise Index (P1–P50)
+# Promise Index (P1–P51)
 
 These are the promises I make about how the app behaves. Each one has an automated test behind it in [`tests/`](tests/), most of them in [`tests/test_promises.py`](tests/test_promises.py), so if I break one, a test should fail.
 
@@ -13,7 +13,7 @@ These are the promises I make about how the app behaves. Each one has an automat
 - **Nothing changes behind your back.** A new cartridge, core or model needs a version, a log entry or your say-so: P3, P4, P14, P32, P44, P48.
 - **The time is right,** daylight saving included: P13, P17.
 - **Outside text stays data, and the repo is checked for keys:** P18, P47, P49.
-- **The license, the page and the connectors:** P19, P20, P50.
+- **The license, the page and the connectors:** P19, P20, P50, P51.
 
 P22 is retired.
 
@@ -69,3 +69,4 @@ P22 is retired.
 | P48 | `web_search` and `read_webpage` are retired from code, registry and cartridge (1.9.1), and startup refuses a cartridge whose tool lines don't match the registered tools | `test_p48a_web_tools_are_retired`, `test_p48b_startup_refuses_tool_line_mismatch` |
 | P49 | Repo hygiene: the tests fail if a file Git tracks looks like a settings file, a database or a key file (the template, `.env.example`, is fine), or holds what looks like an OpenAI, Google or GitHub key, a private key, a service account or a filled-in session secret | `test_p49_no_key_settings_file_or_database_is_in_this_repo`, `test_p49_every_kind_of_key_is_caught`, `test_p49_every_kind_of_file_is_caught`, `test_p49_the_settings_template_is_fine_until_it_is_filled_in` |
 | P50 | A store or model connector keeps the same contract as the SQLite store and the OpenAI seat, rule by rule, and every rule is shown to catch a connector that breaks it | `test_p50a_the_store_keeps_every_rule`, `test_p50a_a_faulty_store_is_caught`, `test_p50a_every_rule_has_a_fault_that_breaks_it`, `test_p50b_the_seat_keeps_every_rule`, `test_p50b_a_faulty_seat_is_caught`, `test_p50b_every_rule_has_a_fault_that_breaks_it` |
+| P51 | The sign-in screen offers Google's account chooser and says which account was refused; a refusal stays on screen until a new attempt has a result, and signing in again with the same account asks the server again; a chat or a sign-in that can't load says so where people can see it, with a way to try again | `test_p51a_account_chooser_and_signed_in_as`, `test_p51b_refusal_stays_and_same_account_reloads`, `test_p51c_load_and_startup_errors_are_visible_with_retry`, `test_p51d_sign_in_waits_for_its_handler_and_hints_in_app_browsers` |

@@ -2,7 +2,7 @@
 
 They're in number order: to see how P21 is guarded, search this file for `test_p21`. Each
 test checks real, observable behavior for its promise. P22 is retired. Parts of P47,
-and all of P49 and P50, have files of their own, listed in tests/README.md.
+and all of P49, P50 and P51, have files of their own, listed in tests/README.md.
 """
 
 from __future__ import annotations

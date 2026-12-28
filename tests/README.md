@@ -13,6 +13,7 @@ python -m pytest -q
 | --- | --- |
 | [`test_promises.py`](test_promises.py) | The promises, from P1 to P48. |
 | [`test_stray_tags.py`](test_stray_tags.py) | The rest of P47: a damaged tag never shows up in a reply. |
+| [`test_signin_page.py`](test_signin_page.py) | P51: the sign-in screen says which account was refused, and what fails to load says so and can be tried again. |
 | [`test_repo_hygiene.py`](test_repo_hygiene.py) | P49: no file here looks like real settings, a database or a key, or holds a key. |
 | [`contracts/`](contracts/) | P50: what a new model or storage connector must do. `example_seat.py` and `example_store.py` are small ones to start from. |
 | [`test_engine.py`](test_engine.py) | Whole turns, from the message to the saved reply. |
