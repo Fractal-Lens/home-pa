@@ -1,6 +1,6 @@
 # Launch guide
 
-This guide puts Home Personal Assistant online for your household: one small Linux server, HTTPS through Caddy, Google sign-in through Firebase, and a list of who's allowed in. It's the setup my household runs. Plan on about an hour the first time.
+This guide puts Home Personal Assistant online for your household: one small Linux server, HTTPS through Caddy, Google sign-in through Firebase, and a list of who's allowed in. It's the setup my household runs.
 
 ## How to use this guide
 
@@ -430,7 +430,7 @@ sudo systemctl restart skein
 2. Send `skein: diagnostic`.
    **You should see:** the model, the cartridge version, and your session ID starting `sess_u_`. Copy the session ID into your notes. The admin commands in step 14 need it.
 3. Send `add milk to groceries`.
-   **You should see:** a reply with a receipt saying what was saved.
+   **You should see:** a reply, and a small grey line under it that names the list and the milk.
 4. Send `skein: notes`.
    **You should see:** groceries, with milk on it.
 5. On your phone, open `https://<address>`, choose **Add to Home Screen**, then open the new icon and sign in again.

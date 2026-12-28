@@ -14,7 +14,7 @@ That's it. Your signature covers that pull request and every contribution after 
 
 ## The agreement
 
-This agreement is between you and Fractal-Lens, the owner of the GitHub account `fractal-lens`, together with anyone Fractal-Lens later transfers the Project to (the "Maintainer"). It covers every Contribution you Submit to the Project, from the day you sign.
+This agreement is between you and Fractal-Lens, the owner of the GitHub account `Fractal-Lens`, together with anyone Fractal-Lens later transfers the Project to (the "Maintainer"). It covers every Contribution you Submit to the Project, from the day you sign.
 
 ### 1. Definitions
 

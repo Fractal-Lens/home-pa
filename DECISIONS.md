@@ -305,6 +305,7 @@ Planning a change to storage, hosting, sign-in, the model settings or how the pr
 - **Status update (2026-12-05):** Under ADR-033, a parser seat may carry writes later; until one is built, this write path stands.
 - **Status (2026-12-08, P45):** Receipts landed on the server: after each turn the harness reports what actually committed, computed from the ledger and sent in its own `receipts` field beside the reply, never inside model text; a reply that claims a change with nothing committed gets a harness-owned heads-up line. Showing them on the page comes next (P46).
 - **Status update (2026-12-25):** The page shows them too (P46).
+- **Status update (2026-12-27):** The receipts talk about your lists now, not about saving. "Nothing was actually saved" left people working out whether the eggs were still on the list. Now it's "Added to groceries: eggs" when something goes on, and "Heads up: your lists didn't change just now." when a reply claims a change that didn't happen. "Just now" keeps that line true when a reply only mentions something you added earlier. When each line shows up is the same as before. P45's and P46's tests carry the new words.
 
 ---
 

@@ -7064,11 +7064,11 @@ def test_p45a_receipt_lines_come_from_tool_results() -> None:
     assert len(tc_1) == 9
     assert turn_1.seq == 13
     assert turn_receipts(tc_1, turn_1) == (
-        "Saved to groceries: milk",
+        "Added to groceries: milk",
         "Already on groceries: milk",
         "Removed from groceries: milk",
         "Not on groceries: bread",
-        "Not saved: 'item' must be a non-empty string.",
+        "Not added: 'item' must be a non-empty string.",
         "Not removed: 'list_name' and 'item' must both be non-empty strings.",
     )
 
@@ -7109,7 +7109,7 @@ def test_p45b_engine_turn_returns_committed_receipts(tmp_path: Path) -> None:
         assert out1.verdict == "commit"
         assert out1.emission == "Added milk to groceries."
         assert seat.calls == 1
-        assert out1.receipts == ("Saved to groceries: milk",)
+        assert out1.receipts == ("Added to groceries: milk",)
 
         # Resending the same message_id returns the stored turn's receipts with no model call.
         out2 = engine.run_turn(
@@ -7121,7 +7121,7 @@ def test_p45b_engine_turn_returns_committed_receipts(tmp_path: Path) -> None:
         assert out2.verdict == "commit"
         assert out2.emission == "Added milk to groceries."
         assert seat.calls == 1
-        assert out2.receipts == ("Saved to groceries: milk",)
+        assert out2.receipts == ("Added to groceries: milk",)
     finally:
         ledger.close()
 
@@ -7131,7 +7131,7 @@ def test_p45c_heads_up_only_when_a_claim_did_not_commit(tmp_path: Path) -> None:
 
     assert (
         HEADS_UP
-        == "Heads up: nothing was actually saved. Ask me again if you want the change made."
+        == "Heads up: your lists didn't change just now. Ask me again if you want the change made."
     )
 
     db_path = tmp_path / "p45c_heads_up.sqlite3"
@@ -7169,13 +7169,13 @@ def test_p45c_heads_up_only_when_a_claim_did_not_commit(tmp_path: Path) -> None:
 
         out_real = engine.run_turn(sid, "Actually add milk to groceries", now_utc=FIXED_UTC)
         assert out_real.verdict == "commit"
-        assert out_real.receipts == ("Saved to groceries: milk",)
+        assert out_real.receipts == ("Added to groceries: milk",)
         assert HEADS_UP not in out_real.receipts
     finally:
         ledger.close()
 
 
-def test_p45d_failed_turn_says_nothing_was_saved(tmp_path: Path) -> None:
+def test_p45d_failed_turn_says_your_lists_did_not_change(tmp_path: Path) -> None:
     db_path = tmp_path / "p45d_failed_turn.sqlite3"
     sid = "sess_p45d_failed_000001"
     cartridge = load_cartridge(CARTRIDGE_PATH)
@@ -7202,7 +7202,7 @@ def test_p45d_failed_turn_says_nothing_was_saved(tmp_path: Path) -> None:
 
         out_staged = engine.run_turn(sid, "Add milk to groceries", now_utc=FIXED_UTC)
         assert out_staged.verdict == "model_error"
-        assert out_staged.receipts == ("Nothing was saved.",)
+        assert out_staged.receipts == ("Your lists didn't change.",)
         assert len(ledger.read_all(sid)) == before_count
 
         seat.mode = "plain_empty"
@@ -7290,7 +7290,7 @@ def test_p45e_api_and_terminal_carry_receipts(
         st1, body1 = _post_chat("Add milk to groceries")
         assert st1 == 200
         assert body1["reply"] == "Added milk to groceries."
-        assert body1.get("receipts") == ["Saved to groceries: milk"]
+        assert body1.get("receipts") == ["Added to groceries: milk"]
 
         st2, body2 = _post_chat("How are you?")
         assert st2 == 200
@@ -7299,7 +7299,7 @@ def test_p45e_api_and_terminal_carry_receipts(
 
         st3, body3 = _post_chat("Add eggs to groceries")
         assert st3 == 502
-        assert body3.get("receipts") == ["Nothing was saved."]
+        assert body3.get("receipts") == ["Your lists didn't change."]
 
         st4, body4 = _post_chat("Will this fail too?")
         assert st4 == 502
@@ -7315,7 +7315,7 @@ def test_p45e_api_and_terminal_carry_receipts(
         assert all(set(m.keys()) == {"role", "text"} for m in messages1)
         assert messages1[0]["role"] == "user" and receipts1[0] == []
         assert messages1[1]["role"] == "assistant" and receipts1[1] == [
-            "Saved to groceries: milk"
+            "Added to groceries: milk"
         ]
         assert messages1[2]["role"] == "user" and receipts1[2] == []
         assert messages1[3]["role"] == "assistant" and receipts1[3] == []
@@ -7380,6 +7380,8 @@ def test_p46a_heads_up_needs_a_request_or_a_list_word() -> None:
 def test_p46b_page_shows_receipts_as_plain_text() -> None:
     import re
 
+    from skein.receipts import HEADS_UP, NOTHING_SAVED
+
     html = (REPO_ROOT / "web" / "index.html").read_text(encoding="utf-8")
 
     def _js_function(source: str, name: str) -> str | None:
@@ -7402,6 +7404,11 @@ def test_p46b_page_shows_receipts_as_plain_text() -> None:
     assert "textContent" in append_src
     assert "innerHTML" not in append_src
     assert "insertAdjacentHTML" not in append_src
+    # Both warnings turn red. The page knows them by their words, so it has to know the real ones.
+    assert HEADS_UP.startswith("Heads up:")
+    assert 'line.startsWith("Heads up:")' in append_src
+    assert f'line === "{NOTHING_SAVED}"' in append_src
+    assert 'isWarn ? "receipt warn" : "receipt"' in append_src
 
     send_src = _js_function(html, "sendMessage")
     assert send_src is not None, "sendMessage is missing from web/index.html"
