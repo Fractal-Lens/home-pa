@@ -1,4 +1,4 @@
-"""Writes the line under a reply that says what was really saved (P45).
+"""Writes the line under a reply that says what really changed on your lists (P45).
 
 Receipts never come from model prose: every line is built from committed
 `tool_call` results in the ledger, plus a single harness-owned heads-up line
@@ -15,10 +15,10 @@ from skein.ledger import LedgerEntry
 from skein.raw_pile import REMOVED_TEXT
 
 HEADS_UP = (
-    "Heads up: nothing was actually saved. "
+    "Heads up: your lists didn't change just now. "
     "Ask me again if you want the change made."
 )
-NOTHING_SAVED = "Nothing was saved."
+NOTHING_SAVED = "Your lists didn't change."
 
 CLAIM_PATTERN = re.compile(
     r"\b(?:added|saved|stored|put|removed|deleted|crossed|noted|jotted)\b"
@@ -50,11 +50,11 @@ def _sentence_for_span(text: str, start: int, end: int) -> str:
 
 def _save_note_receipt(result: dict[str, Any]) -> str | None:
     if result.get("saved") is True:
-        return f"Saved to {result.get('list_name', '')}: {result.get('item', '')}"
+        return f"Added to {result.get('list_name', '')}: {result.get('item', '')}"
     if result.get("already_exists") is True:
         return f"Already on {result.get('list_name', '')}: {result.get('item', '')}"
     if "error" in result:
-        return f"Not saved: {result['error']}"
+        return f"Not added: {result['error']}"
     return None
 
 

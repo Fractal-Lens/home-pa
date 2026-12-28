@@ -399,7 +399,7 @@
       wrap.className = "receipts";
       for (const line of valid) {
         const itemEl = document.createElement("div");
-        const isWarn = line.startsWith("Heads up:") || line === "Nothing was saved.";
+        const isWarn = line.startsWith("Heads up:") || line === "Your lists didn't change.";
         itemEl.className = isWarn ? "receipt warn" : "receipt";
         itemEl.textContent = line;
         wrap.appendChild(itemEl);
