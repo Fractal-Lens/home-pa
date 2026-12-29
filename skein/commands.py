@@ -53,7 +53,7 @@ class CommandSpec:
 
     `read_only=True` means the command never writes to the ledger and never
     changes shared state, so the web server may dispatch it before taking
-    `turn_lock`. Any command that starts writing (for example, saving its
+    the person's turn lock. Any command that starts writing (for example, saving its
     readout to history) must drop `read_only` (leave it `False`).
     """
 

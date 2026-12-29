@@ -26,6 +26,7 @@ Zero third-party dependencies (stdlib urllib + json only) so `python app.py` and
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+import copy
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import email.utils
@@ -499,6 +500,10 @@ class OpenAINarratorSeat:
         self._sleep = sleep_fn if sleep_fn is not None else time.sleep
         self.last_usage: UsageStats | None = None
         self.last_error: str | None = None
+
+    def for_turn(self) -> OpenAINarratorSeat:
+        """A copy for one turn, so two people's turns can run side by side."""
+        return copy.copy(self)
 
     def _call_api(self, payload: dict[str, Any]) -> dict[str, Any]:
         url = f"{self.api_base}/responses"

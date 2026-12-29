@@ -340,6 +340,17 @@ def create_server(
         for icon_name in _ALLOWED_ICONS
     }
     turn_lock = threading.Lock()
+    person_locks: dict[str, threading.Lock] = {}
+
+    def _lock_for(active_session: str) -> threading.Lock:
+        """One turn at a time for each person, so nobody waits for someone else's reply.
+
+        Turns that overlap need a seat each. A seat that can't give one (`for_turn`) keeps
+        one turn at a time for the whole house, or their usage and errors would mix.
+        """
+        if not hasattr(seat, "for_turn"):
+            return turn_lock
+        return person_locks.setdefault(active_session, threading.Lock())
 
     class ChatHandler(BaseHTTPRequestHandler):
         timeout = REQUEST_SOCKET_TIMEOUT_S
@@ -652,18 +663,19 @@ def create_server(
                             self._send_json(HTTPStatus.OK, {"reply": cmd_result.output})
                             return
 
-                with turn_lock:
+                with _lock_for(active_session):
+                    turn_seat = seat.for_turn() if hasattr(seat, "for_turn") else seat
                     ledger = SQLiteLedger(db_path)
                     try:
                         engine = SkeinEngine(
                             cartridge,
                             ledger,
-                            narrator_seat=seat,
+                            narrator_seat=turn_seat,
                             tool_registry=tools,
                         )
                         cmd_result = commands.dispatch(
                             user_message,
-                            CommandContext(engine=engine, session_id=active_session, seat=seat),
+                            CommandContext(engine=engine, session_id=active_session, seat=turn_seat),
                         )
                         if cmd_result is not None:
                             self._send_json(HTTPStatus.OK, {"reply": cmd_result.output})
@@ -672,19 +684,19 @@ def create_server(
                         use_long = active_session in long_next_sessions
                         if use_long:
                             long_next_sessions.discard(active_session)
-                        prev_max_output_tokens = getattr(seat, "max_output_tokens", None)
+                        prev_max_output_tokens = getattr(turn_seat, "max_output_tokens", None)
                         did_override_cap = False
-                        if use_long and hasattr(seat, "max_output_tokens"):
+                        if use_long and hasattr(turn_seat, "max_output_tokens"):
                             try:
-                                seat.max_output_tokens = long_output_tokens
+                                turn_seat.max_output_tokens = long_output_tokens
                                 did_override_cap = True
                             except (AttributeError, TypeError):
                                 pass
 
                         try:
-                            if hasattr(seat, "last_error"):
+                            if hasattr(turn_seat, "last_error"):
                                 try:
-                                    seat.last_error = None
+                                    turn_seat.last_error = None
                                 except (AttributeError, TypeError):
                                     pass
 
@@ -699,13 +711,13 @@ def create_server(
                             # Only report api_error if the model actually ran this request
                             # (dedup resends and ingress errors never call the seat).
                             api_error = (
-                                getattr(seat, "last_error", None)
+                                getattr(turn_seat, "last_error", None)
                                 if outcome.viewport is not None
                                 else None
                             )
                         finally:
                             if did_override_cap:
-                                seat.max_output_tokens = prev_max_output_tokens
+                                turn_seat.max_output_tokens = prev_max_output_tokens
                     finally:
                         ledger.close()
             except SkeinIntegrityError as exc:
