@@ -35,6 +35,7 @@ P0 to P3 are the **frozen half**: byte for byte the same from one turn to the ne
 | File | What it's for |
 | --- | --- |
 | [`commands.py`](commands.py) | The `skein:` commands, like `skein: notes`. They never call the model. |
+| [`claims.py`](claims.py) | The word rules that decide when a reply gets the red "your lists didn't change" line. |
 | [`layers.py`](layers.py) | The names of the five layers. |
 | [`errors.py`](errors.py) | The two kinds of error: bad input, which is turned away, and a broken record or rule, which stops the turn. |
 
