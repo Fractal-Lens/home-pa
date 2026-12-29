@@ -67,10 +67,10 @@ from skein import (
     build_default_registry,
     build_default_tool_registry,
     check_tool_lines,
-    group_turns,
     load_cartridge,
     parse_command,
     turn_receipts,
+    turns_with_lists,
 )
 from skein.ingress import strip_stray_reply_tags
 
@@ -143,7 +143,7 @@ def _read_history_with_receipts(
         entries, _ = engine.replay_state(session_id)
         messages: list[dict[str, str]] = []
         receipts: list[list[str]] = []
-        for tc_entries, turn_entry in group_turns(entries):
+        for tc_entries, turn_entry, turn_lists in turns_with_lists(entries):
             user_text = str(turn_entry.payload.get("player_input", "")).strip()
             assistant_text = strip_stray_reply_tags(str(turn_entry.payload.get("emission", "")))
             if user_text:
@@ -151,7 +151,7 @@ def _read_history_with_receipts(
                 receipts.append([])
             if assistant_text:
                 messages.append({"role": "assistant", "text": assistant_text})
-                receipts.append(list(turn_receipts(tc_entries, turn_entry)))
+                receipts.append(list(turn_receipts(tc_entries, turn_entry, turn_lists)))
         return messages, receipts
     finally:
         ledger.close()

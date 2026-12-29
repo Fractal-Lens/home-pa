@@ -10,7 +10,7 @@ My household has used it since late November 2026, on one small cloud server. It
 
 <p><img src="web/sample-chat.png" width="560" alt="A sample chat. Under the first reply, two grey lines say what went on the list. The second reply says it crossed eggs off the list, and a red line under it says the lists didn't change."></p>
 
-*A sample chat, with scripted replies. The small lines are receipts, written by the app and not the model. The grey ones say what happened on your lists. The red one shows up when a reply sounds like a change and nothing changed.*
+*A sample chat, with scripted replies. The small lines are receipts, written by the app and not the model. The grey ones say what happened on your lists. The red one usually shows up when you asked for a change, or the reply says there was one, and nothing changed.*
 
 ## What happens to one message
 
@@ -260,7 +260,7 @@ None of these are built yet. If any of them sound like your kind of project, ope
 - **There's no one-click install yet.** Trying it takes a terminal and Python, and putting it online means following the [launch guide](LAUNCH_GUIDE.md) step by step. An easier setup is planned, once more of the features are in.
 - **One reply at a time for the whole household.** If two people send a message at the same moment, the second waits for the first reply. Per-person queues are planned.
 - **One sign-in problem isn't explained well yet.** If the server can't reach Google, the page says your sign-in is invalid or expired. Wait a minute, then try again. If an account is refused, the page says which one it was, so check that `ALLOWED_EMAILS` has its exact address.
-- **The red "your lists didn't change" line goes by the reply's wording,** so it can miss an unusual claim. Trust the receipt: if there isn't one, nothing changed.
+- **The red "your lists didn't change" line goes by word rules.** It can miss a reply that only hints at a change, and now and then it shows up when nobody claimed one. Trust the receipt: if there isn't one, nothing changed.
 - **Relative days in a note go stale.** A note that says "dentist tomorrow" still says tomorrow next week, because the assistant isn't told when it was saved. Put the date in the note.
 - **Three checks for cartridge authors aren't finished.** The core doesn't yet refuse a region gated in layer P3, and unlocking one stops the next turn. The check that keeps a gated region's text out of the persona layer can miss text with `&`, `<` or `>`, and can wrongly refuse a very short region. And renaming a time band in a cartridge upgrade makes `skein: diagnostic` fail for each person until they send a message. The bundled cartridge has no gated regions and renames nothing, so this only matters if you write your own.
 

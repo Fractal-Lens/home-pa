@@ -73,6 +73,7 @@ The tests need no API key and no network. `app.py` and `chat.py` call a paid mod
 - **One reply at a time for the whole server.** `turn_lock` also protects the seat, which every request shares. Per-person queues are planned.
 - **Python's own `ThreadingHTTPServer`, with no framework.** It listens on `127.0.0.1` behind Caddy, and refuses any other address without a list of allowed accounts.
 - **The hash chain has no key.** It catches damage, not forgery by someone who can write to the file, and the README says so.
+- **The red "your lists didn't change" line goes by word rules** (`skein/claims.py`), so it misses some bluffs, and now and then it shows up when nobody claimed anything. It's only added to a turn in which no list changed, so what it says is true.
 - **Every turn replays and checks the whole session.** That's linear in its length, and fine at household size (ADR-024).
 - **No other database, no ORM and no cache tables in the core** (ADR-001, ADR-021, ADR-024).
 - **`SKEIN_SPEC_VERSION` looks out of date.** It isn't the app's version. It names the design revision that the ledger format follows, and every entry is saved with it.

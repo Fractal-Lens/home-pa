@@ -98,11 +98,11 @@ from skein.raw_pile import (
     remove_raw,
 )
 from skein.receipts import (
-    CLAIM_PATTERN,
     HEADS_UP,
     NOTHING_SAVED,
     group_turns,
     turn_receipts,
+    turns_with_lists,
 )
 from skein.tools import (
     ToolRegistry,
@@ -128,7 +128,6 @@ from skein.viewport import (
 )
 
 __all__ = [
-    "CLAIM_PATTERN",
     "CanonError",
     "Cartridge",
     "CartridgeValidationError",
@@ -223,6 +222,7 @@ __all__ = [
     "resolve_band",
     "tools_handler",
     "turn_receipts",
+    "turns_with_lists",
     "validate_band_coverage",
     "verify_chain",
     "verify_frozen_layers",
