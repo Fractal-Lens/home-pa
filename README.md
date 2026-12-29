@@ -144,7 +144,7 @@ The code has a few names of its own. This is what they mean.
 | **Receipt** | The line under a reply that says what happened on your lists. The harness writes it from the ledger. |
 | **Emission** | The part of the model's answer that's meant for you. The model puts it inside `<emission>` tags. |
 | **House XML** | The one strict way this code writes XML, so that the same content always gives the same bytes and the same fingerprint. |
-| **P1 to P51** | The promises in PROMISES.md. (The layers P0 to P4 share the letter. "Layer" or "viewport" nearby means the layer.) |
+| **P1 to P52** | The promises in PROMISES.md. (The layers P0 to P4 share the letter. "Layer" or "viewport" nearby means the layer.) |
 | **ADR-001 and up** | The decisions in DECISIONS.md. |
 | **Locked test** | A test that guards a promise. It's never edited just to make new code pass. |
 
@@ -258,7 +258,6 @@ None of these are built yet. If any of them sound like your kind of project, ope
 ## Known gaps
 
 - **There's no one-click install yet.** Trying it takes a terminal and Python, and putting it online means following the [launch guide](LAUNCH_GUIDE.md) step by step. An easier setup is planned, once more of the features are in.
-- **One reply at a time for the whole household.** If two people send a message at the same moment, the second waits for the first reply. Per-person queues are planned.
 - **One sign-in problem isn't explained well yet.** If the server can't reach Google, the page says your sign-in is invalid or expired. Wait a minute, then try again. If an account is refused, the page says which one it was, so check that `ALLOWED_EMAILS` has its exact address.
 - **The red "your lists didn't change" line goes by word rules.** It can miss a reply that only hints at a change, and now and then it shows up when nobody claimed one. Trust the receipt: if there isn't one, nothing changed.
 - **Relative days in a note go stale.** A note that says "dentist tomorrow" still says tomorrow next week, because the assistant isn't told when it was saved. Put the date in the note.

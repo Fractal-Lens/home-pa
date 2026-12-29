@@ -1,11 +1,11 @@
-# Promise Index (P1–P51)
+# Promise Index (P1–P52)
 
 These are the promises I make about how the app behaves. Each one has an automated test behind it in [`tests/`](tests/), most of them in [`tests/test_promises.py`](tests/test_promises.py), so if I break one, a test should fail.
 
 **At a glance**
 
 - **What's saved is what happened.** Turns save whole or not at all, lists come from the ledger, and receipts come from what was saved: P1, P6, P9, P10, P25, P26, P45, P46.
-- **Each person's chat is their own.** Only allowed accounts get in, and nobody sees another person's chat or lists: P2, P5, P15, P34, P35, P36.
+- **Each person's chat is their own.** Only allowed accounts get in, nobody sees another person's chat or lists, and nobody waits for someone else's reply: P2, P5, P15, P34, P35, P36, P52.
 - **The prompt stays steady,** so the provider can cache it: P11, P29, P30, P31, P39.
 - **Every model call has a limit,** and its cost is on record: P12, P16, P23, P28, P37, P38, P40, P41.
 - **Errors are honest, and a resend never runs a turn twice:** P7, P8, P21, P24, P33, P42.
@@ -70,3 +70,4 @@ P22 is retired.
 | P49 | Repo hygiene: the tests fail if a file Git tracks looks like a settings file, a database or a key file (the template, `.env.example`, is fine), or holds what looks like an OpenAI, Google or GitHub key, a private key, a service account or a filled-in session secret | `test_p49_no_key_settings_file_or_database_is_in_this_repo`, `test_p49_every_kind_of_key_is_caught`, `test_p49_every_kind_of_file_is_caught`, `test_p49_the_settings_template_is_fine_until_it_is_filled_in` |
 | P50 | A store or model connector keeps the same contract as the SQLite store and the OpenAI seat, rule by rule, and every rule is shown to catch a connector that breaks it | `test_p50a_the_store_keeps_every_rule`, `test_p50a_a_faulty_store_is_caught`, `test_p50a_every_rule_has_a_fault_that_breaks_it`, `test_p50b_the_seat_keeps_every_rule`, `test_p50b_a_faulty_seat_is_caught`, `test_p50b_every_rule_has_a_fault_that_breaks_it` |
 | P51 | The sign-in screen offers Google's account chooser and says which account was refused; a refusal stays on screen until a new attempt has a result, and signing in again with the same account asks the server again; a chat or a sign-in that can't load says so where people can see it, with a way to try again | `test_p51a_account_chooser_and_signed_in_as`, `test_p51b_refusal_stays_and_same_account_reloads`, `test_p51c_load_and_startup_errors_are_visible_with_retry`, `test_p51d_sign_in_waits_for_its_handler_and_hints_in_app_browsers` |
+| P52 | Two people can write at the same moment, and neither waits for the other's reply: their turns run side by side, each with its own reply cap, usage and error. One person's own messages still run one at a time. A model seat that can't give each turn a copy of itself (`for_turn`) gets one turn at a time for the whole house | `test_p52a_nobody_waits_for_someone_elses_reply`, `test_p52b_a_turn_keeps_its_own_cap_error_and_usage`, `test_p52c_one_persons_messages_still_take_turns`, `test_p52d_a_seat_without_for_turn_takes_one_turn_at_a_time`, `test_p52e_two_people_can_save_at_the_same_moment` |

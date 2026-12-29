@@ -11,6 +11,7 @@ that has `tokens_in`, `tokens_out` and one of these:
 from __future__ import annotations
 
 from collections.abc import Callable
+import copy
 from dataclasses import dataclass
 import json
 from typing import Any
@@ -46,6 +47,10 @@ class ExampleSeat:
         self._send = send
         self.last_error: str | None = None
         self.last_usage: Usage | None = None
+
+    def for_turn(self) -> ExampleSeat:
+        """A copy for one turn, so two people's turns can run side by side."""
+        return copy.copy(self)
 
     def narrate(self, viewport: Viewport) -> str:
         return self.narrate_with_tools(viewport, None)

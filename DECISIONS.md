@@ -224,6 +224,7 @@ Planning a change to storage, hosting, sign-in, the model settings or how the pr
 - **Decision:** Remove `turn_lock` from `GET /api/history` (relying on SQLite WAL snapshot consistency), and capture `seat.last_error` into a local variable inside `turn_lock` immediately after `engine.run_turn`.
 - **Consequence:** Opening or refreshing the app never blocks behind an active turn, and any seat error belongs strictly to its own HTTP response.
 - **Status update (2026-11-26):** Hardened by ADR-025 on 2026-11-26 to clear `seat.last_error` under `turn_lock` before `engine.run_turn` and only report `api_error` when the model actually ran.
+- **Status update (2026-12-28):** `turn_lock` no longer covers the whole house. Each person has a lock of their own, and each turn its own copy of the seat (ADR-038).
 
 ---
 
@@ -274,6 +275,7 @@ Planning a change to storage, hosting, sign-in, the model settings or how the pr
 - **Consequence:** Readouts answer at once during another member's turn. A turn with several tool rounds can outlast the browser's wait; replying yes resends the same `message_id`, which waits for the running turn and returns its saved reply without a second model call. Guarded by P38.
 - **Status update (2026-12-05):** Long mode is on the back burner until a parser seat can judge when a reply needs it (ADR-033).
 - **Status update (2026-12-05):** Each server connection now has a 30-second limit for sending its request (`REQUEST_SOCKET_TIMEOUT_S`), and a browser that leaves before the reply is sent no longer prints an error report (guarded by P42). The limit applies to socket reads and writes, not to model time.
+- **Status update (2026-12-28):** The lock is one for each person now (ADR-038). Read-only commands still skip it, and a resend still waits for its own running turn.
 
 ---
 
@@ -356,6 +358,7 @@ Planning a change to storage, hosting, sign-in, the model settings or how the pr
 - **Decision:** A pull request that adds a model connector (a new `NarratorSeat`, in `connectors/models/`) or a store (a new `LedgerStore`, in `connectors/stores/`) is welcome without asking first, if it passes the contract tests in `tests/contracts/` and keeps every promise in PROMISES.md. A connector may bring its own packages. The core in `skein/` takes no outside changes and stays the standard library plus `tzdata`. ADR-001 and ADR-024 still bind the core and the app as shipped: SQLite stays the reference store, and another store is something an operator opts into, never the default. CODEOWNERS and a check on pull requests hold the line around `skein/`.
 - **Consequence:** CONTRIBUTING.md states these rules for contributors. The contract tests are the gate, so they must exist before the public release, and the store tests also cover the methods the app and `forget.py` call that `LedgerStore` doesn't list (`list_sessions`, `close`, `remove_raw`, `checkpoint_truncate`). `app.py` and `chat.py` build the OpenAI seat and the SQLite store directly, so the setting that picks a connector comes with the first one that passes. A connector that would weaken a promise fails its contract tests, and I'll turn it down however useful it is.
 - **Status update (2026-12-25):** The contract tests (P50) and the checks on pull requests are in place. No connector has come in yet, so there's no setting to pick one.
+- **Status update (2026-12-28):** The seat contract asks for one more method, `for_turn()` (ADR-038).
 
 ---
 
@@ -365,3 +368,12 @@ Planning a change to storage, hosting, sign-in, the model settings or how the pr
 - **Context:** On a public repo, anyone can open a pull request, and the checks run on code that nobody has read yet. Contributors also sign a CLA. The usual way is a bot that answers strangers' pull requests and comments with a token that can write to the repo. The one I'd planned to use, CLA Assistant's GitHub action, was archived on 2026-03-23, and since 2026-12-02 GitHub blocks the trigger it needs, `pull_request_target`, in public repos unless the owner allows it.
 - **Decision:** No workflow here gets write access, and none uses a trigger that gives a stranger's pull request or comment the repo's own rights (`pull_request_target`, `workflow_run`, `issue_comment`). One workflow, `checks.yml`, runs on ordinary pull requests with a token that can only read, and has no secrets. It runs the tests. For everyone but me it also checks that nothing in `skein/` (ADR-036) or `.github/` changes, and that the CLA box in the description is ticked. That ticked line is the signature, one in each pull request, so there's no list to keep.
 - **Consequence:** A pull request runs its own copy of the workflow and of the tests, so one that edits `.github/`, `tests/` or `pyproject.toml` could turn its own checks green. That's why I read the list of changed files before merging, and CODEOWNERS asks for my review on everything. The repo is set to put a pull request's description into the merge commit, so each signature ends up in the history too.
+
+---
+
+## ADR-038 — One Turn at a Time for Each Person, Not for the House
+- **Date:** 2026-12-28
+- **Status:** `Achieved`
+- **Context:** The server held one lock for a whole turn, the model's answer included. It had to, because every request shared one seat, and a seat keeps its usage, its last error and its reply cap on itself. So when two people wrote at the same moment, one of them waited for the other's whole answer.
+- **Decision:** Each person's session has a lock of its own, and each turn gets its own copy of the seat from `for_turn()`. A seat without `for_turn()` keeps the one lock for the whole house, because its numbers would mix.
+- **Consequence:** Different people's turns run side by side. One person's messages still take turns, so the second one knows about the first, and a resend still gets its saved reply (ADR-028). When two turns finish at the same moment, SQLite saves one after the other. There's no limit on how many turns run at once, because there are never more than the people on the allow-list. A model connector needs `for_turn()` now, and the seat contract checks it (ADR-036). Guarded by P52.

@@ -35,7 +35,7 @@ The tests need no API key and no network. `app.py` and `chat.py` call a paid mod
 
 ## One turn, in the code
 
-`POST /api/chat` in `app.py` checks the host, the origin and the sign-in, and answers read-only `skein:` commands on the spot. For anything else it takes `turn_lock` and calls `SkeinEngine.run_turn` in `skein/engine.py`:
+`POST /api/chat` in `app.py` checks the host, the origin and the sign-in, and answers read-only `skein:` commands on the spot. For anything else it takes that person's lock (`_lock_for`), gives the turn its own copy of the seat (`for_turn`), and calls `SkeinEngine.run_turn` in `skein/engine.py`:
 
 1. `normalize` turns away bad text. Nothing is saved.
 2. `replay_state` reads every entry of this session, checks the hash chain, and rebuilds the history and the lists. A `message_id` that's already saved returns its saved reply here, with no model call.
@@ -63,14 +63,14 @@ The tests need no API key and no network. `app.py` and `chat.py` call a paid mod
 
 1. Ways for one person to read or change another's chat or lists.
 2. State that's saved without an event, saved halfway, or shown in a receipt but never saved.
-3. Races: `turn_lock` and `session_init_lock` in `app.py`, the token cache, and the reads that skip the lock on purpose (`/api/history` and the read-only `skein:` commands).
+3. Races: the locks in `app.py` (one for each person, `turn_lock` for a seat without `for_turn`, and `session_init_lock`), the token cache, and the reads that skip the lock on purpose (`/api/history` and the read-only `skein:` commands).
 4. Text that `forget.py` says it erased and that's still in the live database.
 5. Secrets or tokens that reach a log, a reply, an error message or the ledger.
 6. A change that moves something volatile above `</recent_turns>`.
 
 ### On purpose, so please don't report
 
-- **One reply at a time for the whole server.** `turn_lock` also protects the seat, which every request shares. Per-person queues are planned.
+- **One reply at a time for each person.** Two messages from the same person, say from a phone and a laptop, take turns, so the second one knows about the first (ADR-038).
 - **Python's own `ThreadingHTTPServer`, with no framework.** It listens on `127.0.0.1` behind Caddy, and refuses any other address without a list of allowed accounts.
 - **The hash chain has no key.** It catches damage, not forgery by someone who can write to the file, and the README says so.
 - **The red "your lists didn't change" line goes by word rules** (`skein/claims.py`), so it misses some bluffs, and now and then it shows up when nobody claimed anything. It's only added to a turn in which no list changed, so what it says is true.
