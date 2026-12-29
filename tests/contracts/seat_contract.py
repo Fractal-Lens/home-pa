@@ -15,6 +15,9 @@ of this:
   `cached_tokens`, `cache_write_tokens`, `output_tokens` and `tool_calls`. The engine puts
   it in the record, and `usage_report.py` adds it up.
 - `model` is the model's name, which `skein: diagnostic` shows.
+- `for_turn()` returns a copy of the seat for one turn, so two people's turns can run side by
+  side and neither sees the other's `last_usage` or `last_error`. `copy.copy(self)` is enough
+  when a seat keeps nothing else that a turn changes.
 
 If a seat has `max_output_tokens`, the app raises it when someone asks for one long reply.
 
@@ -285,6 +288,20 @@ def keeps_nothing_between_calls(make_seat: MakeSeat) -> None:
     seat.narrate(prompt_for("hi, person2 here"))
     sent = provider.requests[1].text
     assert "surprise party" not in sent and "I won't tell" not in sent, "one seat serves the whole house"
+
+
+@rule
+def gives_each_turn_its_own_copy(make_seat: MakeSeat) -> None:
+    seat = make_seat(Provider(Say("One.", 300, 40), Say(""), Say("Three.", 500, 7)))
+    first, second, third = seat.for_turn(), seat.for_turn(), seat.for_turn()
+    assert [turn.narrate(prompt_for("hi")) for turn in (first, second, third)] == ["One.", "", "Three."]
+    assert first.last_error is None and third.last_error is None and second.last_error
+    assert (first.last_usage.input_tokens, third.last_usage.input_tokens) == (300, 500)
+    assert seat.last_usage is None and seat.last_error is None, "the seat everyone shares never changes"
+    if hasattr(seat, "max_output_tokens"):
+        cap = seat.max_output_tokens
+        first.max_output_tokens = 2 * cap
+        assert (seat.max_output_tokens, second.max_output_tokens) == (cap, cap), "one long reply is one turn's"
 
 
 @rule

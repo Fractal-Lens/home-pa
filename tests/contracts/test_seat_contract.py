@@ -196,6 +196,11 @@ class _RemembersTheLastPerson(ExampleSeat):
         return self._before + before
 
 
+class _GivesEveryTurnTheSameSeat(ExampleSeat):
+    def for_turn(self) -> ExampleSeat:
+        return self
+
+
 class _HidesAnOutage(ExampleSeat):
     def narrate_with_tools(self, viewport: Viewport, tool_registry: ToolRegistry | None) -> str:
         return super().narrate_with_tools(viewport, tool_registry) or "Sorry, say that again?"
@@ -255,6 +260,7 @@ FAULTY: dict[type[ExampleSeat], str] = {
     _ForgetsWhatTheToolsSaid: "shows_the_model_what_its_tools_said",
     _NeverStops: "stops_a_runaway_tool_loop",
     _RemembersTheLastPerson: "keeps_nothing_between_calls",
+    _GivesEveryTurnTheSameSeat: "gives_each_turn_its_own_copy",
     _HidesAnOutage: "reports_an_outage",
     _GivesUpForGood: "reports_an_outage",
     _ResendsAfterATimeout: "never_resends_after_a_timeout",
